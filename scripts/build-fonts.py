@@ -26,7 +26,6 @@ def main():
         font = TTFont(source, recalcTimestamp=False)
         face = instantiateVariableFont(font, {"wght": weight}, inplace=True,
                                        updateFontNames=True, static=True)
-        # the shipped face; retain the original copyright, terms and character set.
         renamed = {
             1: FAMILY, 2: style, 3: f"{FAMILY};Manrope-b31870a;{style}",
             4: f"{FAMILY} {style}", 6: f"LiveWallUI-{style}", 16: FAMILY,

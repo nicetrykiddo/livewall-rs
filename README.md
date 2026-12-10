@@ -14,7 +14,7 @@ LiveWall checks the active session and protocols instead of assuming support fro
 | Session | Video wallpaper | Trusted HTML wallpaper |
 | --- | --- | --- |
 | **X11** | Built-in desktop host with system mpv. Tested for painting, click-through, focus and cleanup on isolated Xvfb. | WebKitGTK in the same host, tested with the bundled local CSS/JS animation on isolated X11. |
-| **Wayland advertising `zwlr_layer_shell_v1`** | System `mpvpaper` adapter. Sway, Hyprland, Wayfire, labwc and other compositors are candidates, not a per-version compatibility promise. | Experimental GTK3 layer-shell backend. Compositor-chosen output only. Requires explicit opt-in. |
+| **Wayland advertising `zwlr_layer_shell_v1`** | System `mpvpaper` adapter. Requires `wl_compositor` v4 or newer and at least one output, with every `wl_output` at v4 or newer. Sway, Hyprland, Wayfire, labwc and other compositors are candidates, not a per-version compatibility promise. | Experimental GTK3 layer-shell backend. Compositor-chosen output only. Requires explicit opt-in. |
 | **Wayland without layer-shell** | No generic native live wallpaper. Ordinary video `preview` remains available with native Wayland mpv. | No generic native backend. |
 
 On **GNOME Wayland**, generic layer-shell wallpaper is typically unavailable. A GNOME Shell integration would be separate. **Plasma Wayland** can advertise layer-shell but Plasma's own wallpaper may cover a generic background surface; a native Plasma wallpaper plugin is the right follow-up when it does. **Cinnamon Wayland** support depends on the Muffin version and its actual registry; desktop stacking is unverified. **Xfce on Wayland** follows the active compositor's behavior. This table is not a claim that every session of those desktops was tested.
@@ -74,7 +74,7 @@ cargo test --locked
 cargo build --release --locked
 ```
 
-The Rust tests cover session routing (including no XWayland fallback), a synthetic Wayland wire protocol registry with and without layer-shell, native output events, safe helper arguments/config, local manifest confinement and WebKit's local asset boundary. These are not framed video or compositor compatibility tests.
+The Rust tests cover session routing (including no XWayland fallback), a synthetic Wayland wire protocol registry with and without layer-shell, native output events, older core protocol rejection for mpvpaper, safe helper arguments/config, local manifest confinement and WebKit's local asset boundary. These are not framed video or compositor compatibility tests.
 
 The [X11 smoke tests](tests/README.md) run on a **disposable authenticated X server**, play real media, check input transparency and window stacking, and exercise process cleanup. No physical GPU or i3/Cinnamon desktop was verified in the test environment. For Wayland, a protocol fixture exercised the GTK background surface and its empty input region; full WebKit canvas painting under a Wayland compositor and real mpvpaper video frames were not verified in the restricted environment. Use `doctor` before testing on your own compositor.
 

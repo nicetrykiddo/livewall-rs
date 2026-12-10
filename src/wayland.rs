@@ -16,10 +16,12 @@ use wayland_client::{
 };
 
 const LAYER: &str = "zwlr_layer_shell_v1";
+const MPVPAPER_CORE_VERSION: u32 = 4;
 type Result<T> = std::result::Result<T, String>;
 
 #[derive(Clone, Debug, Default)]
 pub struct Output {
+    pub protocol_version: u32,
     pub name: Option<String>,
     pub description: Option<String>,
     pub mode: Option<(i32, i32, i32)>,
@@ -28,12 +30,14 @@ pub struct Output {
 impl Output {
     pub fn json(&self) -> Value {
         json!({"name":self.name,"description":self.description,"scale":self.scale,
+             "protocol_version":self.protocol_version,
              "current_mode":self.mode.map(|(w,h,r)|json!({"width_px":w,"height_px":h,"refresh_mhz":r}))})
     }
 }
 
 #[derive(Debug, Default)]
 pub struct Capabilities {
+    pub compositor_version: Option<u32>,
     pub layer_shell_version: Option<u32>,
     pub outputs: BTreeMap<u32, Output>,
 }
@@ -47,9 +51,47 @@ impl Capabilities {
                         .layer_shell_version
                         .map_or(version, |v| v.max(version)),
                 );
+            } else if interface == "wl_compositor" {
+                // The helper binds every matching global, not just the highest version.
+                result.compositor_version = Some(
+                    result
+                        .compositor_version
+                        .map_or(version, |v| v.min(version)),
+                );
             }
         }
         result
+    }
+
+    // mpvpaper 1.9 binds every matching global before monitor selection:
+    // https://github.com/GhostNaN/mpvpaper/blob/1.9/src/main.c#L953-L968
+    pub fn mpvpaper_protocol(&self) -> Result<()> {
+        if self.layer_shell_version.is_none() {
+            return Err("This compositor does not advertise zwlr_layer_shell_v1.".into());
+        }
+        match self.compositor_version {
+            None => return Err("mpvpaper needs wl_compositor v4; none was advertised.".into()),
+            Some(version) if version < MPVPAPER_CORE_VERSION => {
+                return Err(format!(
+                    "mpvpaper needs wl_compositor v4; the compositor advertised v{version}."
+                ));
+            }
+            Some(_) => {}
+        }
+        if self.outputs.is_empty() {
+            return Err("mpvpaper needs at least one Wayland output; none was advertised.".into());
+        }
+        if let Some(output) = self
+            .outputs
+            .values()
+            .find(|output| output.protocol_version < MPVPAPER_CORE_VERSION)
+        {
+            return Err(format!(
+                "mpvpaper needs wl_output v4 for every output; the compositor advertised an output at v{}.",
+                output.protocol_version
+            ));
+        }
+        Ok(())
     }
 }
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Capabilities {
@@ -131,11 +173,17 @@ fn registry_socket(socket: UnixStream) -> Result<Capabilities> {
     let mut result =
         Capabilities::from_globals(list.iter().map(|g| (g.interface.as_str(), g.version)));
     let queue = events.handle();
-    for output in list
-        .iter()
-        .filter(|g| g.interface == "wl_output" && g.version > 0)
-    {
-        result.outputs.insert(output.name, Output::default());
+    for output in list.iter().filter(|g| g.interface == "wl_output") {
+        result.outputs.insert(
+            output.name,
+            Output {
+                protocol_version: output.version,
+                ..Output::default()
+            },
+        );
+        if output.version == 0 {
+            continue;
+        }
         globals.registry().bind::<wl_output::WlOutput, _, _>(
             output.name,
             output.version.min(4),
@@ -217,7 +265,12 @@ mod wire_tests {
     fn take_u32(buf: &[u8]) -> u32 {
         u32::from_ne_bytes(buf[..4].try_into().unwrap())
     }
-    fn mock_registry(endpoint: UnixStream, with_layer: bool) {
+    fn mock_registry(
+        endpoint: UnixStream,
+        with_layer: bool,
+        compositor_version: u32,
+        output_versions: &[u32],
+    ) {
         let mut s = endpoint;
         s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         let mut known_registry = None;
@@ -234,16 +287,20 @@ mod wire_tests {
                 let object = take_u32(&args);
                 if (id, op) == (1, 1) {
                     known_registry = Some(object);
-                    global(&mut s, object, 100, "wl_compositor", 4);
-                    global(&mut s, object, 101, "wl_output", 4);
+                    global(&mut s, object, 100, "wl_compositor", compositor_version);
                     if with_layer {
-                        global(&mut s, object, 102, "zwlr_layer_shell_v1", 4);
+                        global(&mut s, object, 99, "zwlr_layer_shell_v1", 4);
+                    }
+                    for (i, version) in output_versions.iter().enumerate() {
+                        global(&mut s, object, 101 + i as u32, "wl_output", *version);
                     }
                 } else if (id, op) == (1, 0) {
                     packet(&mut s, object, 0, &word(0));
                     packet(&mut s, 1, 1, &word(object));
                 } else if Some(id) == known_registry && op == 0 {
-                    assert_eq!(object, 101);
+                    let version = output_versions[(object - 101) as usize];
+                    let bound = take_u32(&args[args.len() - 8..]);
+                    assert_eq!(bound, version.min(4), "bind only the advertised version");
                     let output = take_u32(&args[args.len() - 4..]);
                     packet(
                         &mut s,
@@ -251,10 +308,14 @@ mod wire_tests {
                         1,
                         &[word(1), word(1920), word(1080), word(60000)].concat(),
                     );
-                    packet(&mut s, output, 3, &word(1));
-                    packet(&mut s, output, 4, &string("VIRTUAL-1"));
-                    packet(&mut s, output, 5, &string("Synthetic output"));
-                    packet(&mut s, output, 2, &[]);
+                    if bound >= 4 {
+                        packet(&mut s, output, 4, &string("VIRTUAL-1"));
+                        packet(&mut s, output, 5, &string("Synthetic output"));
+                    }
+                    if bound >= 2 {
+                        packet(&mut s, output, 3, &word(1));
+                        packet(&mut s, output, 2, &[]);
+                    }
                 } else {
                     panic!("unexpected mock Wayland request: id={id}, opcode={op}");
                 }
@@ -267,14 +328,43 @@ mod wire_tests {
     fn sockets_supply_protocol_globals_and_native_output_events() {
         for layer in [false, true] {
             let (client, server) = UnixStream::pair().unwrap();
-            let task = thread::spawn(move || mock_registry(server, layer));
+            let task = thread::spawn(move || mock_registry(server, layer, 6, &[4]));
             let caps = registry_socket(client).unwrap();
             task.join().unwrap();
             assert_eq!(caps.layer_shell_version, layer.then_some(4));
+            assert_eq!(caps.compositor_version, Some(6));
+            assert_eq!(caps.mpvpaper_protocol().is_ok(), layer);
             let out = &caps.outputs[&101];
             assert_eq!(out.name.as_deref(), Some("VIRTUAL-1"));
+            assert_eq!(out.protocol_version, 4);
             assert_eq!(out.mode, Some((1920, 1080, 60000)));
             assert_eq!(out.scale, Some(1));
+        }
+    }
+
+    #[test]
+    fn mpvpaper_eligibility_uses_actual_compositor_and_all_output_versions() {
+        let cases: &[(u32, &[u32], &str)] = &[
+            (3, &[4], "wl_compositor v4"),
+            (6, &[3, 4], "wl_output v4"),
+            (4, &[4, 1], "wl_output v4"),
+            (4, &[], "at least one"),
+        ];
+        for &(compositor, versions, error) in cases {
+            let (client, server) = UnixStream::pair().unwrap();
+            let task = thread::spawn(move || mock_registry(server, true, compositor, versions));
+            let caps = registry_socket(client).unwrap();
+            task.join().unwrap();
+            assert_eq!(caps.layer_shell_version, Some(4));
+            assert_eq!(caps.compositor_version, Some(compositor));
+            assert_eq!(
+                caps.outputs
+                    .values()
+                    .map(|output| output.protocol_version)
+                    .collect::<Vec<_>>(),
+                versions
+            );
+            assert!(caps.mpvpaper_protocol().unwrap_err().contains(error));
         }
     }
 }

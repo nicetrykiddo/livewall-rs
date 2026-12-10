@@ -37,9 +37,9 @@ fn video_target<'a>(options: &'a Options, caps: &wayland::Capabilities) -> Resul
     if options.software {
         return Err("mpvpaper uses its own compositor renderer. --software is available for ordinary Wayland video previews only.".into());
     }
-    if caps.layer_shell_version.is_none() {
-        return Err("This compositor does not advertise zwlr_layer_shell_v1. Native wallpaper is unavailable here; try livewall preview or use the desktop's native wallpaper tools.".into());
-    }
+    caps.mpvpaper_protocol().map_err(|reason| {
+        format!("{reason} Try livewall preview or use the desktop's native wallpaper tools.")
+    })?;
     if let Some(requested) = options.monitor.as_deref() {
         if requested == "ALL"
             || requested.starts_with('-')
@@ -154,13 +154,13 @@ fn output(doc: Value) -> Result<()> {
 
 pub fn video(media: &Media, opt: &Options) -> Result<()> {
     let caps = wayland::probe()?;
-    let dir = PrivateDir::new()?;
-    let ip = dir.path().join("player.sock");
     let target = if opt.preview {
         None
     } else {
         Some(video_target(opt, &caps)?)
     };
+    let dir = PrivateDir::new()?;
+    let ip = dir.path().join("player.sock");
     let (mut cmd, backend) = if opt.preview {
         if !session::executable("mpv") {
             return Err("Install mpv for native Wayland preview.".into());
@@ -320,12 +320,14 @@ mod tests {
         assert!(video_target(&Options::default(), &off).is_err());
         let mut on = wayland::Capabilities {
             layer_shell_version: Some(4),
+            compositor_version: Some(4),
             ..Default::default()
         };
         on.outputs.insert(
             1,
             wayland::Output {
                 name: Some("DP-1".into()),
+                protocol_version: 4,
                 ..Default::default()
             },
         );
@@ -357,5 +359,22 @@ mod tests {
             &on
         )
         .is_err());
+        on.outputs.insert(
+            2,
+            wayland::Output {
+                protocol_version: 3,
+                ..Default::default()
+            },
+        );
+        let error = video_target(
+            &Options {
+                monitor: Some("DP-1".into()),
+                ..Default::default()
+            },
+            &on,
+        )
+        .unwrap_err();
+        assert!(error.contains("wl_output v4 for every output"));
+        assert!(error.contains("livewall preview"));
     }
 }

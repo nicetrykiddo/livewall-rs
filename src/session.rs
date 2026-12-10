@@ -115,21 +115,32 @@ pub fn inspect_session(session: Session) -> Value {
                     .collect::<Vec<_>>()
             });
             let gtk_layer = webkit && library("libgtk-layer-shell.so.0");
-            let hint = if result.is_err() {
-                "Could not verify the compositor. Run this from the Wayland session."
-            } else if layer_version.is_none() {
-                "No wlr-layer-shell. Native wallpaper is unavailable here; ordinary video preview is possible with mpv."
-            } else if !mpvpaper {
-                "Layer-shell is advertised. Install the separate system program mpvpaper for video wallpaper."
-            } else {
-                "Eligible Wayland video backend; desktop stacking and the renderer still determine actual playback."
+            let video_unavailable = match result.as_ref() {
+                Err(_) => Some(
+                    "Could not verify the compositor. Run this from the Wayland session.".into(),
+                ),
+                Ok(caps) => caps.mpvpaper_protocol().err().or_else(|| {
+                    (!mpvpaper).then(|| {
+                        "Install the separate system program mpvpaper for video wallpaper.".into()
+                    })
+                }),
             };
+            let video_wallpaper = video_unavailable.is_none();
+            let hint = match &video_unavailable {
+                Some(reason) => format!("{reason} Ordinary video preview is available with mpv when connected."),
+                None => "Eligible Wayland video backend; desktop stacking and the renderer still determine actual playback.".into(),
+            };
+            let compositor_version = result
+                .as_ref()
+                .ok()
+                .and_then(|value| value.compositor_version);
             json!({"session":"wayland","desktop_hint":desktop,"display":env::var("WAYLAND_DISPLAY").ok(),
-                "connected":result.is_ok(),"layer_shell_version":layer_version,"outputs":outputs,"error":result.as_ref().err(),
+                "connected":result.is_ok(),"layer_shell_version":layer_version,"wl_compositor_version":compositor_version,
+                "outputs":outputs,"error":result.as_ref().err(),
                 "mpv":mpv,"mpvpaper":mpvpaper,"webkitgtk":webkit,"gtk_layer_shell":gtk_layer,
-                "preview_video":result.is_ok()&&mpv,"wallpaper":layer_version.is_some()&&mpvpaper,
-                "video_wallpaper":layer_version.is_some()&&mpvpaper,"experimental_html_wallpaper":layer_version.is_some()&&gtk_layer,
-                "hint":hint})
+                "preview_video":result.is_ok()&&mpv,"wallpaper":video_wallpaper,
+                "video_wallpaper":video_wallpaper,"video_wallpaper_unavailable_reason":video_unavailable,
+                "experimental_html_wallpaper":layer_version.is_some()&&gtk_layer,"hint":hint})
         }
     }
 }

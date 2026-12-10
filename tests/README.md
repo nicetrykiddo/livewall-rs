@@ -25,3 +25,24 @@ window type, stacking below a foreground test window, retained keyboard
 focus, empty pointer input shape, and cleanup after signals or renderer
 failure. Xvfb exercises these X11 behaviors, but does not represent a
 hardware GPU, a particular window manager, or Wayland.
+
+## Desktop app on X11
+
+The desktop workflow additionally needs GTK3, libXtst and `xdpyinfo`.
+The GUI test sends real keyboard events, so run it only on an isolated
+virtual desktop. It checks native file selection (including a filename
+with spaces), moving video preview, desktop Apply with moving pixels,
+and Stop removing the wallpaper without closing the app.
+
+```sh
+cargo build --release --locked
+xvfb-run -a -s '-screen 0 1280x920x24' sh -c '
+  PYTHONDONTWRITEBYTECODE=1 python3 tests/gui_smoke.py \
+    --binary target/release/livewall --disposable-display "$DISPLAY" \
+    --xauthority "$XAUTHORITY"
+'
+```
+
+The `--web sample/orbit.html` check in `x11_smoke.py` also tests that
+untrusted WebKit requests are refused and that a normal preview window
+renders moving content without turning into a wallpaper.

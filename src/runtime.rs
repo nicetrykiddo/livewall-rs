@@ -70,12 +70,19 @@ pub struct Options {
     pub managed: bool,
     pub once: bool,
     pub audio: bool,
+    pub volume: Option<u8>,
+    pub speed_percent: Option<u16>,
     pub contain: bool,
     pub json: bool,
     pub preview: bool,
     pub trust_web: bool,
     pub monitor: Option<String>,
 }
+// Render an integer setting as a locale-independent mpv multiplier.
+pub fn speed_multiplier(percent: u16) -> String {
+    format!("{}.{:02}", percent / 100, percent % 100)
+}
+
 const MARKER: &str = "LIVEWALL-PLAYBACK-READY";
 
 pub fn player_args(m: &Media, opt: &Options, window: Option<u64>, ipc: &Path) -> Vec<OsString> {
@@ -114,6 +121,12 @@ pub fn player_args(m: &Media, opt: &Options, window: Option<u64>, ipc: &Path) ->
     args.push(socket);
     if !opt.audio {
         args.push("--no-audio".into());
+    }
+    if let Some(volume) = opt.volume {
+        args.push(format!("--volume={volume}").into());
+    }
+    if let Some(speed) = opt.speed_percent {
+        args.push(format!("--speed={}", speed_multiplier(speed)).into());
     }
     if opt.software {
         args.push("--vo=x11".into());
@@ -330,6 +343,34 @@ mod tests {
         ] {
             assert!(args.contains(&OsString::from(flag)));
         }
+    }
+    #[test]
+    fn preferences_map_to_actual_mpv_options() {
+        let media = Media {
+            kind: crate::media::Kind::Video,
+            file: "/tmp/test.mp4".into(),
+            title: None,
+            manifest: None,
+        };
+        let opt = Options {
+            contain: true,
+            once: true,
+            audio: true,
+            volume: Some(34),
+            speed_percent: Some(75),
+            ..Options::default()
+        };
+        let args = player_args(&media, &opt, None, Path::new("/tmp/safe/player.sock"));
+        for expected in [
+            "--volume=34",
+            "--speed=0.75",
+            "--loop-file=no",
+            "--panscan=0",
+        ] {
+            assert!(args.iter().any(|arg| arg == expected));
+        }
+        assert!(!args.iter().any(|arg| arg == "--no-audio"));
+        assert_eq!(speed_multiplier(400), "4.00");
     }
     #[test]
     fn private_mode_and_cleanup() {

@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 mod gui;
+mod library;
 mod media;
 mod runtime;
 mod session;
@@ -21,8 +22,10 @@ Usage:
   livewall play PATH [--backend auto|x11|wayland] [--display DISPLAY] [--monitor OUTPUT]
                      [--software] [--experimental-web-layer]
                      [--fit cover|contain] [--managed] [--audio] [--once] [--json] [--trust-web]
+                     [--volume 0..100] [--speed-percent 25..400]
   livewall preview PATH [--backend auto|x11|wayland] [--display DISPLAY] [--software]
-                        [--audio] [--once] [--json] [--trust-web]
+                        [--audio] [--once] [--json] [--trust-web] [--fit cover|contain]
+                        [--volume 0..100] [--speed-percent 25..400]
   livewall inspect PATH
   livewall scan ITEMS_DIRECTORY
   livewall monitors [--backend auto|x11|wayland] [--display DISPLAY]
@@ -49,6 +52,14 @@ fn exact_path<I: Iterator<Item = OsString>>(mut args: I, action: &str) -> Result
     }
     Ok(path)
 }
+fn percentage(input: String, min: u16, max: u16, flag: &str) -> Result<u16> {
+    input
+        .parse::<u16>()
+        .ok()
+        .filter(|n| (min..=max).contains(n))
+        .ok_or_else(|| format!("{flag} requires a whole number between {min} and {max}."))
+}
+
 fn playback<I: Iterator<Item = OsString>>(mut args: I, preview: bool) -> Result<()> {
     let mut options = runtime::Options {
         preview,
@@ -78,10 +89,22 @@ fn playback<I: Iterator<Item = OsString>>(mut args: I, preview: bool) -> Result<
             Some("--software") => options.software = true,
             Some("--managed") if !preview => options.managed = true,
             Some("--audio") => options.audio = true,
+            Some("--volume") => {
+                options.volume =
+                    Some(percentage(utf8(args.next(), "--volume")?, 0, 100, "--volume")? as u8);
+            }
+            Some("--speed-percent") => {
+                options.speed_percent = Some(percentage(
+                    utf8(args.next(), "--speed-percent")?,
+                    25,
+                    400,
+                    "--speed-percent",
+                )?);
+            }
             Some("--trust-web") => options.trust_web = true,
             Some("--once") => options.once = true,
             Some("--json") => options.json = true,
-            Some("--fit") if !preview => {
+            Some("--fit") => {
                 options.contain = match utf8(args.next(), "--fit")?.as_str() {
                     "cover" => false,
                     "contain" => true,
@@ -128,8 +151,14 @@ fn playback<I: Iterator<Item = OsString>>(mut args: I, preview: bool) -> Result<
             }
         }
         media::Kind::Web => {
-            if options.audio || options.once || options.contain || options.software {
-                return Err("The --audio, --once, --software and --fit contain options apply to video only.".into());
+            if options.audio
+                || options.once
+                || options.contain
+                || options.software
+                || options.volume.is_some()
+                || options.speed_percent.is_some()
+            {
+                return Err("The --audio, --volume, --speed-percent, --once, --software and --fit contain options apply to video only.".into());
             }
             #[cfg(feature = "web")]
             {

@@ -103,13 +103,16 @@ fn player_config(opt: &Options, socket: &Path) -> String {
     if !opt.audio {
         lines.push("audio=no");
     }
+    let mut settings = lines.join("\n");
+    if let Some(volume) = opt.volume {
+        settings.push_str(&format!("\nvolume={volume}"));
+    }
+    if let Some(speed) = opt.speed_percent {
+        settings.push_str(&format!("\nspeed={}", runtime::speed_multiplier(speed)));
+    }
     // 'socket' is an application-generated absolute pathname in a mode-0700
     // directory; no content from the media or its manifest is interpolated.
-    format!(
-        "{}\ninput-ipc-server={}\n",
-        lines.join("\n"),
-        socket.display()
-    )
+    format!("{}\ninput-ipc-server={}\n", settings, socket.display())
 }
 
 fn own_marked(mut cmd: Command, marker: &'static str) -> Result<(ChildOwner, Arc<AtomicBool>)> {
@@ -313,6 +316,24 @@ mod tests {
         assert!(conf.contains("access-references=no"));
         assert!(conf.contains("protocol_whitelist=file"));
         assert!(conf.contains("loop-file=inf"));
+    }
+    #[test]
+    fn video_preferences_are_rendered_as_private_numeric_options() {
+        let conf = player_config(
+            &Options {
+                contain: true,
+                once: true,
+                audio: true,
+                volume: Some(21),
+                speed_percent: Some(150),
+                ..Options::default()
+            },
+            Path::new("/tmp/owner/private.sock"),
+        );
+        for expected in ["volume=21", "speed=1.50", "panscan=0", "loop-file=no"] {
+            assert!(conf.lines().any(|line| line == expected));
+        }
+        assert!(!conf.lines().any(|line| line == "audio=no"));
     }
     #[test]
     fn wayland_named_outputs_and_protocol_checks_are_conservative() {

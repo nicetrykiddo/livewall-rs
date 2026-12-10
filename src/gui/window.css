@@ -5,6 +5,13 @@
   color: #eee8ee;
 }
 
+/* Let GTK inherit the desktop's UI font for controls. A single display
+   face on content headings gives hierarchy without changing body copy. */
+.livewall-window .selection,
+.livewall-window .library-title {
+  font-family: "Inter", "Adwaita Sans", "Cantarell", sans-serif;
+}
+
 .livewall-window.solid-csd decoration {
   background-color: #18161c;
   border: 1px solid #332c38;
@@ -42,8 +49,9 @@
 
 .livewall-window button.action.playback {
   min-height: 38px;
-  font-size: 15px;
+  font-size: 1em;
   font-weight: 600;
+  min-width: 60px;
 }
 
 .livewall-window button.action.apply {
@@ -72,22 +80,21 @@
 }
 
 .livewall-window headerbar .title {
-  color: #dbccdc;
+  color: #c3b8c6;
   font-weight: 600;
-  letter-spacing: 0;
-  font-size: 12px;
+  font-size: 0.87em;
 }
 
 .livewall-window .selection {
-  font-size: 32px;
-  font-weight: 500;
-  letter-spacing: -0.65px;
+  font-size: 2.64em;
+  font-weight: 600;
+  letter-spacing: -1.3px;
 }
 
 .livewall-window .media-detail,
 .livewall-window .feedback {
-  color: #bcb1bf;
-  font-size: 13px;
+  color: #bdb1bf;
+  font-size: 0.91em;
 }
 
 .livewall-window .feedback {
@@ -101,8 +108,9 @@
 
 .livewall-window .library-title {
   color: #eee8ee;
-  font-size: 21px;
-  font-weight: 600;
+  font-size: 1.35em;
+  font-weight: 700;
+  letter-spacing: -0.5px;
 }
 
 .livewall-window entry.library-search {
@@ -125,8 +133,13 @@
   color: #d2c8d3;
 }
 
+.livewall-window list.wallpaper-list row {
+  border-radius: 5px;
+}
+
+
 .livewall-window list.wallpaper-list row label {
-  padding: 8px 7px;
+  padding: 10px 8px;
 }
 
 .livewall-window list.wallpaper-list row:hover {
@@ -144,8 +157,7 @@
   outline-offset: -2px;
 }
 
-.livewall-window .action.remove,
-.livewall-window .source-path {
+.livewall-window .action.remove {
   color: #a99eac;
 }
 
@@ -160,4 +172,16 @@
 
 .livewall-window .preferences > title:focus {
   outline: 1px dashed #d2b6d1;
+}
+
+/* Native labels and controls, with a quiet local accent. System font size
+   and user CSS still determine the scale rather than a fixed pixel body. */
+.livewall-window .preferences > title {
+  font-weight: 600;
+}
+
+.livewall-window checkbutton check:checked {
+  background: #d7b5cb;
+  border-color: #d7b5cb;
+  color: #251b25;
 }

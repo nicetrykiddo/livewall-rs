@@ -6,7 +6,7 @@
   <object class="GtkWindow" id="window">
     <property name="title">LiveWall</property>
     <property name="default-width">835</property>
-    <property name="default-height">570</property>
+    <property name="default-height">525</property>
     <property name="window-position">center</property>
     <property name="icon-name">preferences-desktop-wallpaper</property>
     <style><class name="livewall-window"/></style>
@@ -21,9 +21,9 @@
           <object class="GtkBox">
             <property name="orientation">vertical</property><property name="width-request">205</property>
             <property name="margin-start">24</property><property name="margin-end">24</property>
-            <property name="margin-top">19</property><property name="margin-bottom">20</property>
+            <property name="margin-top">24</property><property name="margin-bottom">20</property>
             <child><object class="GtkLabel"><property name="label">Library</property><property name="xalign">0</property><style><class name="library-title"/></style></object></child>
-            <child><object class="GtkSearchEntry" id="search"><property name="placeholder-text">Find a wallpaper</property><property name="width-chars">13</property><property name="margin-top">11</property><style><class name="library-search"/></style></object></child>
+            <child><object class="GtkSearchEntry" id="search"><property name="placeholder-text">Search</property><property name="width-chars">13</property><property name="margin-top">11</property><style><class name="library-search"/></style></object></child>
             <child>
               <object class="GtkScrolledWindow">
                 <property name="vexpand">True</property><property name="hscrollbar-policy">never</property><property name="margin-top">10</property>
@@ -31,16 +31,15 @@
               </object>
               <packing><property name="expand">True</property><property name="fill">True</property></packing>
             </child>
-            <child><object class="GtkLabel"><property name="label">Double-click to apply</property><property name="xalign">0</property><style><class name="media-detail"/></style></object></child>
-            <child><object class="GtkLabel" id="library-count"><property name="xalign">0</property><property name="margin-top">4</property><style><class name="media-detail"/></style></object></child>
+            <child><object class="GtkLabel" id="search-empty"><property name="xalign">0</property><property name="margin-top">4</property><style><class name="media-detail"/></style></object></child>
             <child>
               <object class="GtkBox">
                 <property name="spacing">11</property><property name="margin-top">8</property>
-                <child><object class="GtkButton" id="file"><property name="label">_Choose files…</property><property name="use-underline">True</property><style><class name="action"/></style></object></child>
+                <child><object class="GtkButton" id="file"><property name="label">Add files…</property><accelerator key="c" signal="clicked" modifiers="GDK_MOD1_MASK"/><style><class name="action"/></style></object></child>
                 <child><object class="GtkButton" id="folder"><property name="label">Add _folder…</property><property name="use-underline">True</property><style><class name="action"/></style></object></child>
               </object>
             </child>
-            <child><object class="GtkButton" id="remove"><property name="label">Remove from library</property><property name="halign">start</property><style><class name="action"/><class name="remove"/></style></object></child>
+            <child><object class="GtkButton" id="remove"><property name="label">Remove</property><property name="halign">start</property><style><class name="action"/><class name="remove"/></style></object></child>
           </object>
         </child>
         <child>
@@ -61,12 +60,11 @@
                     <property name="orientation">vertical</property><property name="margin-start">28</property><property name="margin-end">28</property><property name="margin-bottom">20</property>
                     <child><object class="GtkLabel" id="selection"><property name="xalign">0</property><property name="ellipsize">end</property><property name="max-width-chars">29</property><style><class name="selection"/></style></object></child>
                     <child><object class="GtkLabel" id="kind"><property name="xalign">0</property><property name="ellipsize">end</property><property name="max-width-chars">43</property><style><class name="media-detail"/></style></object></child>
-                    <child><object class="GtkLabel" id="location"><property name="xalign">0</property><property name="margin-top">3</property><property name="selectable">True</property><property name="ellipsize">middle</property><property name="max-width-chars">43</property><style><class name="media-detail"/><class name="source-path"/></style></object></child>
                     <child>
                       <object class="GtkBox">
-                        <property name="spacing">20</property><property name="margin-top">9</property>
+                        <property name="spacing">16</property><property name="margin-top">12</property>
                         <child><object class="GtkButton" id="preview"><property name="label">_Preview</property><property name="use-underline">True</property><style><class name="action"/><class name="playback"/></style></object></child>
-                        <child><object class="GtkButton" id="apply"><property name="label">_Apply wallpaper</property><property name="use-underline">True</property><style><class name="action"/><class name="playback"/><class name="apply"/></style></object></child>
+                        <child><object class="GtkButton" id="apply"><property name="label">_Apply</property><property name="use-underline">True</property><style><class name="action"/><class name="playback"/><class name="apply"/></style></object></child>
                       </object>
                     </child>
                     <child>
@@ -74,18 +72,17 @@
                         <property name="spacing">8</property><property name="margin-top">4</property>
                         <child><object class="GtkLabel" id="indicator"><property name="width-chars">1</property><property name="label">○</property><style><class name="indicator"/></style></object></child>
                         <child><object class="GtkLabel" id="active"><property name="xalign">0</property><property name="wrap">True</property><property name="max-width-chars">32</property><style><class name="media-detail"/></style></object><packing><property name="expand">True</property><property name="fill">True</property></packing></child>
-                        <child><object class="GtkButton" id="stop"><property name="label">_Stop wallpaper</property><property name="use-underline">True</property><style><class name="action"/><class name="stop"/></style></object></child>
+                        <child><object class="GtkButton" id="stop"><property name="label">_Stop</property><property name="use-underline">True</property><style><class name="action"/><class name="stop"/></style></object></child>
                       </object>
                     </child>
                     <child><object class="GtkLabel" id="message"><property name="xalign">0</property><property name="wrap">True</property><property name="max-width-chars">55</property><style><class name="feedback"/></style></object></child>
                     <child>
                       <object class="GtkExpander" id="settings">
-                        <property name="label">Playback settings</property><property name="margin-top">12</property>
+                        <property name="label">Settings</property><property name="margin-top">12</property>
                         <style><class name="preferences"/></style>
                         <child>
                           <object class="GtkBox">
                             <property name="margin-top">9</property><property name="margin-start">16</property><property name="orientation">vertical</property><property name="spacing">4</property>
-                            <child><object class="GtkLabel"><property name="label">Saved per wallpaper. Changes apply the next time you preview or apply.</property><property name="xalign">0</property><property name="wrap">True</property><property name="max-width-chars">47</property><style><class name="media-detail"/></style></object></child>
                             <child>
                               <object class="GtkBox" id="video-options">
                                 <property name="orientation">vertical</property><property name="spacing">5</property>
@@ -95,28 +92,28 @@
                                     <child><object class="GtkLabel" id="fit-label"><property name="label">F_raming</property><property name="use-underline">True</property><property name="xalign">0</property></object><packing><property name="left-attach">0</property><property name="top-attach">0</property></packing></child>
                                     <child><object class="GtkComboBoxText" id="fit"><property name="halign">start</property><items><item>Fill screen</item><item>Fit whole video</item></items></object><packing><property name="left-attach">1</property><property name="top-attach">0</property></packing></child>
                                     <child><object class="GtkLabel" id="volume-label"><property name="label">_Volume %</property><property name="use-underline">True</property><property name="xalign">0</property></object><packing><property name="left-attach">0</property><property name="top-attach">1</property></packing></child>
-                                    <child><object class="GtkSpinButton" id="volume"><property name="adjustment">volume-adjustment</property><property name="numeric">True</property><property name="halign">start</property></object><packing><property name="left-attach">1</property><property name="top-attach">1</property></packing></child>
+                                    <child><object class="GtkSpinButton" id="volume"><property name="tooltip-text">Volume, 0–100%</property><property name="adjustment">volume-adjustment</property><property name="numeric">True</property><property name="halign">start</property></object><packing><property name="left-attach">1</property><property name="top-attach">1</property></packing></child>
                                     <child><object class="GtkLabel" id="speed-label"><property name="label">Spee_d %</property><property name="use-underline">True</property><property name="xalign">0</property></object><packing><property name="left-attach">0</property><property name="top-attach">2</property></packing></child>
                                     <child><object class="GtkSpinButton" id="speed"><property name="adjustment">speed-adjustment</property><property name="numeric">True</property><property name="halign">start</property><property name="tooltip-text">100% is normal speed</property></object><packing><property name="left-attach">1</property><property name="top-attach">2</property></packing></child>
                                   </object>
                                 </child>
-                                <child><object class="GtkCheckButton" id="audio"><property name="label">Play with sound</property></object></child>
-                                <child><object class="GtkCheckButton" id="loop"><property name="label">Loop video</property></object></child>
-                                <child><object class="GtkCheckButton" id="software"><property name="label">Use software video output</property></object></child>
+                                <child><object class="GtkCheckButton" id="audio"><property name="label">Sound</property></object></child>
+                                <child><object class="GtkCheckButton" id="loop"><property name="label">Loop</property></object></child>
+                                <child><object class="GtkCheckButton" id="software"><property name="label">Software rendering</property></object></child>
                               </object>
                             </child>
                             <child>
                               <object class="GtkBox" id="monitor-row">
                                 <property name="spacing">12</property>
                                 <child><object class="GtkLabel" id="monitor-label"><property name="label">Scree_n</property><property name="use-underline">True</property></object></child>
-                                <child><object class="GtkComboBoxText" id="monitor"><items><item>Default (all screens)</item></items></object></child>
+                                <child><object class="GtkComboBoxText" id="monitor"><items><item>All screens</item></items></object></child>
                               </object>
                             </child>
                             <child>
                               <object class="GtkBox">
                                 <property name="spacing">12</property>
-                                <child><object class="GtkButton" id="save-settings"><property name="label">Save settings</property><style><class name="action"/><class name="apply"/></style></object></child>
-                                <child><object class="GtkButton" id="reset-settings"><property name="label">Reset defaults</property><style><class name="action"/></style></object></child>
+                                <child><object class="GtkButton" id="save-settings"><property name="label">Save</property><style><class name="action"/><class name="apply"/></style></object></child>
+                                <child><object class="GtkButton" id="reset-settings"><property name="label">Reset</property><style><class name="action"/></style></object></child>
                               </object>
                             </child>
                           </object>

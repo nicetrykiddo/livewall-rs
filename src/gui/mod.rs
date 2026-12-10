@@ -97,15 +97,14 @@ impl App {
         }
         let selection = self.visible.iter().position(|&row| row == self.row());
         ui.library(&names, selection);
-        let count = self.visible.len();
-        let summary = if query.is_empty() && count == 1 {
-            "1 wallpaper".into()
-        } else if query.is_empty() {
-            format!("{count} wallpapers")
-        } else {
-            format!("{count} matches")
-        };
-        ui.label("library-count", &summary);
+        ui.label(
+            "search-empty",
+            if self.visible.is_empty() {
+                "No matches"
+            } else {
+                ""
+            },
+        );
     }
     fn refresh(&self, u: &Ui) {
         for (index, &row) in self.visible.iter().enumerate() {
@@ -122,11 +121,11 @@ impl App {
         u.label(
             "kind",
             if demo {
-                "Included wallpaper"
+                "Built-in video"
             } else if video {
-                "Local video"
+                "Video"
             } else {
-                "Local web wallpaper"
+                "Web wallpaper"
             },
         );
         let origin = if demo {
@@ -134,8 +133,17 @@ impl App {
         } else {
             self.source().to_string_lossy()
         };
-        u.label("location", &origin);
-        u.tooltip("location", &origin);
+        u.tooltip("selection", &origin);
+        u.tooltip("kind", &origin);
+        u.tooltip(
+            "save-settings",
+            "Save for this wallpaper. Used the next time you preview or apply.",
+        );
+        u.tooltip(
+            "reset-settings",
+            "Restore this wallpaper’s default settings.",
+        );
+        u.tooltip("apply", "Set as your desktop wallpaper.");
         u.cover(&self.cover, demo, !video);
         u.sensitive("remove", !demo);
         u.tooltip(
@@ -169,10 +177,10 @@ impl App {
         u.label("indicator", if self.active.is_some() { "●" } else { "○" });
         let mut state = match &self.active {
             Some(p) if matches!(p.state, State::Running) => {
-                format!("Wallpaper started: {} (display not confirmed)", p.item.name)
+                format!("Started · {}", p.item.name)
             }
-            Some(p) => format!("Wallpaper: {}", p.item.name),
-            None => "No wallpaper is running.".into(),
+            Some(p) => format!("Playing · {}", p.item.name),
+            None => "Idle".into(),
         };
         if let Some(p) = &self.pending {
             if self.active.is_none() {
@@ -180,9 +188,21 @@ impl App {
             } else {
                 state.push('\n');
             }
-            state.push_str(&format!("Starting wallpaper: {}…", p.item.name));
+            state.push_str(&format!("Starting · {}", p.item.name));
         }
         u.label("active", &state);
+        u.tooltip(
+            "active",
+            if self
+                .active
+                .as_ref()
+                .is_some_and(|p| matches!(p.state, State::Running))
+            {
+                "The player is running. Desktop output hasn’t been confirmed."
+            } else {
+                &state
+            },
+        );
         u.label("message", &self.message);
     }
     fn save(&mut self) {
@@ -233,8 +253,7 @@ impl App {
             self.message = match (added, errors) {
                 (0, 0) => "Already in your library.".into(),
                 (0, _) => {
-                    "Only the supported wallpapers were selected; they’re already in your library."
-                        .into()
+                    format!("Already added. {errors} couldn’t be imported.")
                 }
                 (1, 0) => "Added 1 wallpaper.".into(),
                 (_, 0) => format!("Added {added} wallpapers."),
@@ -265,7 +284,7 @@ impl App {
         }
         if self.library.remove(id) {
             self.preview.take();
-            self.message = "Removed from the library. Your source files are unchanged.".into();
+            self.message = "Removed from library.".into();
             ui.clear_search();
             self.refresh_library(ui);
             self.sync_preferences(ui);
@@ -285,9 +304,9 @@ impl App {
         match self.library.set_preferences(self.row(), prefs) {
             Ok(()) => {
                 self.message = if reset {
-                    "Restored the default settings."
+                    "Defaults restored."
                 } else {
-                    "Settings saved. Preview or apply to use them."
+                    "Settings saved."
                 }
                 .into();
                 self.sync_preferences(ui);
@@ -299,7 +318,7 @@ impl App {
     fn start(&mut self, u: &Ui, preview: bool) {
         if preview && self.preview.is_some() {
             self.preview.take();
-            self.message = "Preview closed.".into();
+            self.message.clear();
             return;
         }
         if !preview && self.pending.is_some() {
@@ -319,7 +338,7 @@ impl App {
                 .as_ref()
                 .is_some_and(|p| p.item.path == item.path && p.preferences == preferences)
         {
-            self.message = "This wallpaper is already running with these settings.".into();
+            self.message.clear();
             return;
         }
         if item.kind == Kind::Web {
@@ -339,11 +358,11 @@ impl App {
             Ok(p) => {
                 if preview {
                     self.preview = Some(p);
-                    self.message = "Opening a preview window…".into();
+                    self.message = "Opening preview…".into();
                 } else {
                     self.pending = Some(p);
                     self.pending_entry = Some(self.row());
-                    self.message = "Starting wallpaper…".into();
+                    self.message.clear();
                 }
             }
             Err(e) => self.message = e,
@@ -354,7 +373,7 @@ impl App {
         if let Some(Event::Finished(result)) = self.active.as_mut().and_then(Playback::poll) {
             self.active.take();
             self.active_entry = None;
-            self.message = result.err().unwrap_or_else(|| "Wallpaper stopped.".into());
+            self.message = result.err().unwrap_or_default();
             changed = true;
         }
         for preview in [true, false] {
@@ -369,13 +388,13 @@ impl App {
             changed = true;
             match event {
                 Event::Ready if preview => {
-                    self.message = "Preview is open in a separate window.".into();
+                    self.message.clear();
                 }
                 Event::Ready => {
                     self.active = self.pending.take();
                     self.active_entry = self.pending_entry.take();
                     self.preview.take();
-                    self.message = "Minimize LiveWall to keep your wallpaper running.".into();
+                    self.message.clear();
                 }
                 Event::Finished(result) => {
                     let Some(old) = slot.take() else {
@@ -403,13 +422,7 @@ impl App {
                     if !preview {
                         self.pending_entry = None;
                     }
-                    self.message = result.err().unwrap_or_else(|| {
-                        if preview {
-                            "Preview closed.".into()
-                        } else {
-                            "Wallpaper stopped.".into()
-                        }
-                    });
+                    self.message = result.err().unwrap_or_default();
                 }
             }
         }
@@ -529,7 +542,7 @@ pub fn run() -> Result<(), String> {
                     app.active.take();
                     app.active_entry = None;
                     app.pending_entry = None;
-                    app.message = "Wallpaper stopped. Your previous desktop is back.".into();
+                    app.message.clear();
                 }
                 Action::Quit => {
                     if (app.active.is_none() && app.pending.is_none()) || ui.confirm(

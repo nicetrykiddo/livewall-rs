@@ -24,16 +24,16 @@ The installer copies the built app, the sample video, an icon and a launcher int
 
 ## Build your wallpaper library
 
-**Switch wallpapers:** Select an item in **Library**, then choose **Apply wallpaper**. For a shortcut, double-click a library row or press **Enter** while the selected row has focus. Preview is optional.
+**Switch wallpapers:** Select an item in **Library**, then choose **Apply**. For a shortcut, double-click a library row or press **Enter** while the selected row has focus. Preview is optional.
 
 A single click only selects the item shown in the details pane. A dot in the library and the wallpaper status show what LiveWall is already running, even when you’ve selected something else.
 
-1. Try the bundled **Asterline** video, or use **Choose files…** to pick one or more local wallpapers. **Add folder…** can open a supported `project.json` project or import supported files and project folders immediately inside the selected folder. It does not scan recursively.
-2. Use **Find a wallpaper** to filter the library, then select an item. **Preview** opens a separate playback window without changing your desktop or stopping the active wallpaper. Use **Close preview** when you’re done. Preview can still work when your desktop does not support wallpaper placement.
-3. Open **Playback settings** to customize that item. **Save settings** keeps its choices. Changes apply the next time you preview or apply the item, not to playback already running. **Reset defaults** restores and saves the selected item’s original settings.
-4. Use **Stop wallpaper** to stop the applied wallpaper without touching your desktop’s saved background. Keep LiveWall open or minimized while your wallpaper runs.
+1. Try the bundled **Asterline** video, or use **Add files…** to pick one or more local wallpapers. **Add folder…** can open a supported `project.json` project or import supported files and project folders immediately inside the selected folder. It does not scan recursively.
+2. Use **Search** to filter the library, then select an item. **Preview** opens a separate playback window without changing your desktop or stopping the active wallpaper. Use **Close preview** when you’re done. Preview can still work when your desktop does not support wallpaper placement.
+3. Open **Settings** to customize that item. **Save** keeps its choices. Changes apply the next time you preview or apply the item, not to playback already running. **Reset** restores and saves the selected item’s original settings.
+4. Use **Stop** to stop the applied wallpaper without touching your desktop’s saved background. Keep LiveWall open or minimized while your wallpaper runs.
 
-The library keeps references to local files, not copies. If you move a source file, add it from its new location. **Remove from library** removes the entry and its saved settings without deleting the original. The library, last selection and saved choices are kept per user in `${XDG_CONFIG_HOME:-$HOME/.config}/livewall/library.json`. LiveWall does not automatically apply the last wallpaper on launch.
+The library keeps references to local files, not copies. If you move a source file, add it from its new location. **Remove** removes the entry and its saved settings without deleting the original. The library, last selection and saved choices are kept per user in `${XDG_CONFIG_HOME:-$HOME/.config}/livewall/library.json`. LiveWall does not automatically apply the last wallpaper on launch.
 
 Supported inputs are MP4, M4V, MOV, WebM, MKV, AVI, OGV and GIF (decoded by system mpv), local HTML/HTM entry points, or matching `project.json` projects of type `video` or `web`. For HTML, install [WebKitGTK 4.1](#install-the-runtime-tools) and confirm that you trust the source each time you preview or apply it. The shortcuts don’t skip this prompt. Remote pages, proprietary scene files and applications are not supported.
 

@@ -77,6 +77,14 @@ bindings! {
     fn gtk_label_set_mnemonic_widget(Obj,Obj);
     fn g_timeout_add(u32,unsafe extern "C" fn(Obj)->I,Obj)->u32;
     fn g_source_remove(u32)->I;
+    fn g_idle_add(unsafe extern "C" fn(Obj)->I,Obj)->u32;
+    fn gtk_expander_get_expanded(Obj)->I;
+    fn gtk_widget_get_visible(Obj)->I;
+    fn gtk_widget_translate_coordinates(Obj,Obj,I,I,*mut I,*mut I)->I;
+    fn gtk_scrolled_window_get_vadjustment(Obj)->Obj;
+    fn gtk_adjustment_get_page_size(Obj)->f64;
+    fn gtk_adjustment_get_value(Obj)->f64;
+    fn gtk_adjustment_set_value(Obj,f64);
     fn g_main_context_iteration(Obj,I)->I;
     fn g_signal_connect_data(Obj,Str,*const c_void,Obj,*const c_void,I)->c_ulong;
     fn gtk_widget_set_sensitive(Obj,I);
@@ -88,6 +96,7 @@ bindings! {
     fn gtk_button_set_label(Obj,Str);
     fn gtk_widget_queue_draw(Obj);
     fn gtk_widget_get_allocated_width(Obj)->I;
+    fn gtk_widget_set_size_request(Obj,I,I);
     fn gtk_widget_get_allocated_height(Obj)->I;
     fn gdk_pixbuf_new_from_file(Str,*mut Obj)->Obj;
     fn gdk_pixbuf_get_width(Obj)->I;
@@ -178,7 +187,7 @@ unsafe extern "C" fn draw_cover(widget: Obj, cr: Obj, data: Obj) -> I {
     (art.restore)(cr);
     0
 }
-unsafe fn clamp_initial_size(api: &Api, window: Obj) {
+unsafe fn clamp_initial_size(api: &Api, window: Obj, cover: Obj) {
     let screen = (api.gdk_screen_get_default)();
     let mut bounds = Geometry::default();
     (api.gdk_screen_get_monitor_workarea)(
@@ -186,6 +195,9 @@ unsafe fn clamp_initial_size(api: &Api, window: Obj) {
         (api.gdk_screen_get_primary_monitor)(screen).max(0),
         &mut bounds,
     );
+    if (300..550).contains(&bounds.height) {
+        (api.gtk_widget_set_size_request)(cover, -1, bounds.height / 3);
+    }
     if bounds.width > 40 && bounds.height > 70 {
         let (mut width, mut height) = (0, 0);
         (api.gtk_window_get_default_size)(window, &mut width, &mut height);
@@ -265,6 +277,8 @@ pub enum Action {
     Search,
     Select,
     Activate,
+    SettingsChanged,
+    RevealSettings,
     Quit,
 }
 thread_local! {
@@ -292,6 +306,13 @@ unsafe extern "C" fn row_changed(_: Obj, _: Obj, _: Obj) {
 unsafe extern "C" fn row_activated(_: Obj, row: Obj, _: Obj) {
     ACTIVATED_ROW.with(|target| target.set(row));
     EVENTS.with(|q| q.borrow_mut().push_back(Action::Activate));
+}
+unsafe extern "C" fn settings_changed(_: Obj, _: Obj, _: Obj) {
+    EVENTS.with(|events| events.borrow_mut().push_back(Action::SettingsChanged));
+}
+unsafe extern "C" fn reveal_settings_event(_: Obj) -> I {
+    EVENTS.with(|events| events.borrow_mut().push_back(Action::RevealSettings));
+    0
 }
 unsafe extern "C" fn closing(_: Obj, _: Obj, _: Obj) -> I {
     EVENTS.with(|q| q.borrow_mut().push_back(Action::Quit));
@@ -325,7 +346,8 @@ impl Ui {
             }
             let window = (api.gtk_builder_get_object)(builder, c("window").as_ptr());
             (api.gtk_window_set_title)(window, c("LiveWall").as_ptr());
-            clamp_initial_size(&api, window);
+            let cover = (api.gtk_builder_get_object)(builder, c("cover").as_ptr());
+            clamp_initial_size(&api, window, cover);
             if typeface.as_ref().is_some_and(Typeface::usable) {
                 (api.gtk_style_context_add_class)(
                     (api.gtk_widget_get_style_context)(window),
@@ -397,6 +419,14 @@ impl Ui {
                 ui.obj("library"),
                 c("row-activated").as_ptr(),
                 row_activated as *const _,
+                ptr::null_mut(),
+                ptr::null(),
+                0,
+            );
+            (ui.api.g_signal_connect_data)(
+                ui.obj("settings"),
+                c("notify::expanded").as_ptr(),
+                settings_changed as *const _,
                 ptr::null_mut(),
                 ptr::null(),
                 0,
@@ -597,6 +627,41 @@ impl Ui {
             }
         }
         p
+    }
+    pub fn queue_settings_reveal(&self) {
+        unsafe {
+            if (self.api.gtk_expander_get_expanded)(self.obj("settings")) != 0 {
+                (self.api.g_idle_add)(reveal_settings_event, ptr::null_mut());
+            }
+        }
+    }
+    pub fn reveal_settings(&self) {
+        unsafe {
+            if (self.api.gtk_expander_get_expanded)(self.obj("settings")) == 0 {
+                return;
+            }
+            let first = self.obj(
+                if (self.api.gtk_widget_get_visible)(self.obj("video-options")) != 0 {
+                    "fit"
+                } else {
+                    "monitor"
+                },
+            );
+            let pane = self.obj("detail-scroll");
+            let (mut x, mut y) = (0, 0);
+            if (self.api.gtk_widget_translate_coordinates)(first, pane, 0, 0, &mut x, &mut y) == 0 {
+                return;
+            }
+            let adjust = (self.api.gtk_scrolled_window_get_vadjustment)(pane);
+            let bottom = f64::from(y + (self.api.gtk_widget_get_allocated_height)(first) + 10);
+            let extra = bottom - (self.api.gtk_adjustment_get_page_size)(adjust);
+            if extra > 0.0 {
+                (self.api.gtk_adjustment_set_value)(
+                    adjust,
+                    (self.api.gtk_adjustment_get_value)(adjust) + extra,
+                );
+            }
+        }
     }
     pub fn next(&mut self, busy: bool) -> Option<Action> {
         unsafe {

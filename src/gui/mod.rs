@@ -563,6 +563,8 @@ pub fn run() -> Result<(), String> {
                     }
                 }
                 Action::Search => app.refresh_library(&ui),
+                Action::SettingsChanged => ui.queue_settings_reveal(),
+                Action::RevealSettings => ui.reveal_settings(),
                 Action::Preview => app.start(&ui, true),
                 Action::Apply => app.start(&ui, false),
                 Action::Remove => app.remove(&ui),

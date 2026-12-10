@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=LiveWall
+Comment=Play local video and HTML wallpapers
+Exec=livewall gui
+TryExec=livewall
+Icon=io.github.nicetrykiddo.LiveWall
+Terminal=false
+Categories=Utility;
+Keywords=Wallpaper;Background;Video;

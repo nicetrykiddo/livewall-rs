@@ -2,6 +2,26 @@
 
 LiveWall is an independent, MIT-licensed Rust wallpaper player for Linux. It plays local video and trusted HTML/CSS/JavaScript. X11 uses an input-transparent desktop window; Wayland uses a background-layer backend when the compositor supports it. You do not need Steam or Wallpaper Engine to play files you already have. Proprietary Wallpaper Engine scenes and application wallpapers are not supported.
 
+## Open LiveWall from your app menu
+
+**One-time setup:** Build from the project directory with Rust/Cargo 1.79 or newer and a working linker. The app needs **GTK 3**. For local video (including X11 wallpaper mode), install the packages for your distribution:
+
+| Distribution | Install |
+| --- | --- |
+| Arch Linux | `sudo pacman -S --needed gtk3 mpv libx11 libxext xorg-xrandr` |
+| Debian 13 (Trixie) | `sudo apt install libgtk-3-0t64 mpv libx11-6 libxext6 x11-xserver-utils` |
+| Fedora 44 | `sudo dnf install gtk3 mpv libX11 libXext xrandr` |
+
+Then run this **without sudo**:
+
+```sh
+cargo build --release --locked && ./scripts/install-app.sh
+```
+
+From then on, open **LiveWall** in your applications menu. Try the bundled Asterline video or select **Choose file…** to pick your own. Use **Preview** for a video, then **Apply wallpaper** on a supported desktop. **Stop wallpaper** ends playback without changing your desktop’s saved background. No terminal is needed after setup. On Wayland, native wallpaper placement depends on your compositor and the [backend requirements below](#check-your-desktop-first); use Preview if placement is unavailable. Add the optional [HTML dependencies](#install-the-runtime-tools) only if you plan to open HTML wallpapers.
+
+The installer copies the built app, the sample video, an icon and a launcher into your user data directory; it doesn’t add autostart or change desktop settings. If it doesn’t appear right away, reopen your app menu. To upgrade, build and run the same install command again. To remove the app-menu installation, run `./scripts/install-app.sh --uninstall`.
+
 ## Check your desktop first
 
 ```sh

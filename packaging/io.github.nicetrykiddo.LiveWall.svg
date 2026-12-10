@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="panel" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#272445"/>
+      <stop offset="1" stop-color="#0b101a"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#b7dfe7"/>
+      <stop offset=".58" stop-color="#7497b4"/>
+      <stop offset="1" stop-color="#f3be81"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="27" fill="url(#panel)" stroke="#52647d" stroke-width="2"/>
+  <path d="M24 91c17-9 31-14 41-12 18 3 30 13 41 9v16a12 12 0 0 1-12 12H34a10 10 0 0 1-10-10z" fill="#171d30"/>
+  <circle cx="65" cy="60" r="26" fill="#10192a" stroke="url(#ring)" stroke-width="5"/>
+  <path d="M31 75c13 1 37-6 56-17 9-5 13-9 13-13" fill="none" stroke="#8fb6cf" stroke-width="3.5" stroke-linecap="round"/>
+  <circle cx="94" cy="53" r="4.8" fill="#ffca8b"/>
+  <path d="M47 97h36" stroke="#9daec5" stroke-width="3" stroke-linecap="round"/>
+</svg>

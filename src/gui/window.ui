@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <requires lib="gtk+" version="3.20"/>
+  <object class="GtkWindow" id="window">
+    <property name="title">LiveWall</property>
+    <property name="default-width">510</property>
+    <property name="window-position">center</property>
+    <property name="icon-name">preferences-desktop-wallpaper</property>
+    <child><object class="GtkBox">
+      <property name="orientation">vertical</property><property name="margin">22</property><property name="spacing">12</property>
+      <child><object class="GtkLabel"><property name="label">Your wallpaper</property><property name="xalign">0</property><attributes><attribute name="weight" value="bold"/><attribute name="scale" value="1.6"/></attributes></object></child>
+      <child><object class="GtkImage" id="cover"><property name="halign">center</property></object></child>
+      <child><object class="GtkBox"><property name="orientation">vertical</property><property name="spacing">2</property>
+        <child><object class="GtkLabel" id="selection"><property name="xalign">0</property><property name="ellipsize">end</property><property name="max-width-chars">52</property><attributes><attribute name="weight" value="bold"/><attribute name="scale" value="1.25"/></attributes></object></child>
+        <child><object class="GtkLabel" id="kind"><property name="xalign">0</property><property name="wrap">True</property><property name="max-width-chars">54</property></object></child>
+      </object></child>
+      <child><object class="GtkBox"><property name="spacing">8</property>
+        <child><object class="GtkButton" id="file"><property name="label">_Choose file…</property><property name="use-underline">True</property></object></child>
+        <child><object class="GtkButton" id="folder"><property name="label">Choose _folder…</property><property name="use-underline">True</property></object></child>
+      </object></child>
+      <child><object class="GtkBox"><property name="spacing">8</property>
+        <child><object class="GtkButton" id="preview"><property name="label">_Preview</property><property name="use-underline">True</property><property name="height-request">40</property></object><packing><property name="expand">True</property><property name="fill">True</property></packing></child>
+        <child><object class="GtkButton" id="apply"><property name="label">_Apply wallpaper</property><property name="use-underline">True</property><style><class name="suggested-action"/></style></object><packing><property name="expand">True</property><property name="fill">True</property></packing></child>
+      </object></child>
+      <child><object class="GtkSeparator"/></child>
+      <child><object class="GtkBox"><property name="spacing">10</property>
+        <child><object class="GtkLabel" id="active"><property name="xalign">0</property><property name="wrap">True</property><property name="max-width-chars">36</property></object><packing><property name="expand">True</property><property name="fill">True</property></packing></child>
+        <child><object class="GtkButton" id="stop"><property name="label">_Stop wallpaper</property><property name="use-underline">True</property></object></child>
+      </object></child>
+      <child><object class="GtkLabel" id="message"><property name="xalign">0</property><property name="wrap">True</property><property name="max-width-chars">58</property></object></child>
+    </object></child>
+  </object>
+</interface>

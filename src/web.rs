@@ -54,6 +54,7 @@ bindings! {
     fn gtk_init_check(*mut c_int, *mut *mut *mut c_char) -> c_int;
     fn gtk_window_new(c_int) -> Object;
     fn gtk_window_set_decorated(Object, c_int);
+    fn gtk_window_set_title(Object, *const c_char);
     fn gtk_window_set_default_size(Object, c_int, c_int);
     fn gtk_container_add(Object, Object);
     fn gtk_widget_realize(Object);
@@ -116,6 +117,7 @@ struct Renderer {
     failure: RefCell<Option<String>>,
     window_destroyed: Cell<bool>,
     ready: Cell<bool>,
+    preview_status: Option<String>,
 }
 
 /// A custom origin exposes only regular files under the directory containing
@@ -147,8 +149,28 @@ pub fn run_wayland(entry: &Path, output: Option<&str>) -> Result<(), String> {
     run_at(entry, Placement::Wayland)
 }
 
+/// A normal application window. Preview does not create a desktop layer,
+/// consume an output, or relax the renderer's existing file/network policies.
+pub fn preview(entry: &Path, session: crate::session::Session, json: bool) -> Result<(), String> {
+    let wayland = match session {
+        crate::session::Session::X11(name) => {
+            std::env::set_var("DISPLAY", name);
+            false
+        }
+        crate::session::Session::Wayland => true,
+        crate::session::Session::Headless => {
+            return Err("A preview needs a graphical desktop.".into())
+        }
+    };
+    run_at(entry, Placement::Preview { wayland, json })
+}
+
 #[derive(Clone, Copy)]
 enum Placement {
+    Preview {
+        wayland: bool,
+        json: bool,
+    },
     X11 {
         parent: c_ulong,
         width: c_int,
@@ -183,6 +205,17 @@ fn run_at(entry: &Path, placement: Placement) -> Result<(), String> {
         failure: RefCell::new(None),
         window_destroyed: Cell::new(false),
         ready: Cell::new(false),
+        preview_status: match placement {
+            Placement::Preview { wayland, json } => Some(if json {
+                serde_json::json!({"state":"playing","backend":"webkitgtk-preview","preview":true,
+                    "session":if wayland {"wayland"} else {"x11"},"file":path.to_string_lossy(),
+                    "readiness":"webkit-load","window":null})
+                .to_string()
+            } else {
+                "LiveWall: web preview is open.".into()
+            }),
+            _ => None,
+        },
     };
     // GTK's API and these callbacks are confined to the child process main thread.
     unsafe { render(&state, &uri, placement) }?;
@@ -194,8 +227,10 @@ unsafe fn render(state: &Renderer, uri: &CStr, placement: Placement) -> Result<(
     let api = &state.api;
     let data = (state as *const Renderer).cast_mut().cast();
     let (backend, display_error) = match placement {
-        Placement::X11 { .. } => (c(b"x11\0"), "GTK could not connect to the X11 display"),
-        Placement::Wayland => (
+        Placement::X11 { .. } | Placement::Preview { wayland: false, .. } => {
+            (c(b"x11\0"), "GTK could not connect to the X11 display")
+        }
+        Placement::Wayland | Placement::Preview { wayland: true, .. } => (
             c(b"wayland\0"),
             "GTK could not connect to the Wayland compositor",
         ),
@@ -206,7 +241,7 @@ unsafe fn render(state: &Renderer, uri: &CStr, placement: Placement) -> Result<(
     }
     let layer = match placement {
         Placement::Wayland => Some(wayland::LayerShell::load(api)?),
-        Placement::X11 { .. } => None,
+        Placement::X11 { .. } | Placement::Preview { .. } => None,
     };
 
     let context = (api.webkit_web_context_new_ephemeral)();
@@ -234,7 +269,12 @@ unsafe fn render(state: &Renderer, uri: &CStr, placement: Placement) -> Result<(
     (api.webkit_settings_set_default_charset)(settings, c(b"UTF-8\0"));
     (api.webkit_settings_set_allow_modal_dialogs)(settings, 0);
     (api.webkit_web_view_set_is_muted)(view, 1);
-    (api.gtk_window_set_decorated)(window, 0);
+    if matches!(placement, Placement::Preview { .. }) {
+        (api.gtk_window_set_title)(window, c(b"LiveWall web preview\0"));
+        (api.gtk_window_set_default_size)(window, 640, 360);
+    } else {
+        (api.gtk_window_set_decorated)(window, 0);
+    }
     if let Placement::X11 { width, height, .. } = placement {
         (api.gtk_window_set_default_size)(window, width, height);
     }
@@ -290,6 +330,7 @@ unsafe fn render(state: &Renderer, uri: &CStr, placement: Placement) -> Result<(
     );
 
     let placed = match placement {
+        Placement::Preview { .. } => Ok(()),
         Placement::X11 { parent, .. } => place_x11(api, window, parent),
         Placement::Wayland => layer
             .as_ref()
@@ -402,7 +443,14 @@ unsafe extern "C" fn load_changed(_view: Object, phase: c_int, data: Object) {
     let state = &*data.cast::<Renderer>();
     if phase == 3 && state.failure.borrow().is_none() && !state.ready.replace(true) {
         let mut out = io::stdout().lock();
-        let _ = writeln!(out, "LIVEWALL-WEB-READY");
+        let _ = writeln!(
+            out,
+            "{}",
+            state
+                .preview_status
+                .as_deref()
+                .unwrap_or("LIVEWALL-WEB-READY")
+        );
         let _ = out.flush();
     }
 }

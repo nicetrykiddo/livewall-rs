@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+mod gui;
 mod media;
 mod runtime;
 mod session;
@@ -16,11 +17,12 @@ type Result<T> = std::result::Result<T, String>;
 const HELP: &str = "Livewall — independent local wallpaper player for Linux
 
 Usage:
+  livewall gui
   livewall play PATH [--backend auto|x11|wayland] [--display DISPLAY] [--monitor OUTPUT]
                      [--software] [--experimental-web-layer]
                      [--fit cover|contain] [--managed] [--audio] [--once] [--json] [--trust-web]
   livewall preview PATH [--backend auto|x11|wayland] [--display DISPLAY] [--software]
-                        [--audio] [--once] [--json]
+                        [--audio] [--once] [--json] [--trust-web]
   livewall inspect PATH
   livewall scan ITEMS_DIRECTORY
   livewall monitors [--backend auto|x11|wayland] [--display DISPLAY]
@@ -76,7 +78,7 @@ fn playback<I: Iterator<Item = OsString>>(mut args: I, preview: bool) -> Result<
             Some("--software") => options.software = true,
             Some("--managed") if !preview => options.managed = true,
             Some("--audio") => options.audio = true,
-            Some("--trust-web") if !preview => options.trust_web = true,
+            Some("--trust-web") => options.trust_web = true,
             Some("--once") => options.once = true,
             Some("--json") => options.json = true,
             Some("--fit") if !preview => {
@@ -126,14 +128,14 @@ fn playback<I: Iterator<Item = OsString>>(mut args: I, preview: bool) -> Result<
             }
         }
         media::Kind::Web => {
-            if preview {
-                return Err("For a local web wallpaper use play PATH --trust-web.".into());
-            }
             if options.audio || options.once || options.contain || options.software {
                 return Err("The --audio, --once, --software and --fit contain options apply to video only.".into());
             }
             #[cfg(feature = "web")]
             {
+                if preview {
+                    return web::preview(&m.file, selected, options.json);
+                }
                 match selected {
                     session::Session::X11(display) => {
                         if experimental_web_layer {
@@ -165,6 +167,10 @@ fn cli() -> Result<()> {
         return Ok(());
     };
     match command.to_str() {
+        Some("gui") if args.next().is_none() => gui::run(),
+        Some("gui") => {
+            Err("The graphical app takes no arguments. Choose a wallpaper in its window.".into())
+        }
         Some("play") => playback(args, false),
         Some("preview") => playback(args, true),
         Some("inspect") => {

@@ -136,6 +136,7 @@ api!(X {
     open:unsafe extern "C" fn(*const c_char)->Display => "XOpenDisplay",
     close:unsafe extern "C" fn(Display)->c_int => "XCloseDisplay",
     root:unsafe extern "C" fn(Display)->Window => "XDefaultRootWindow",
+    extension:unsafe extern "C" fn(Display,*const c_char,*mut c_int,*mut c_int,*mut c_int)->Bool => "XQueryExtension",
     geom:unsafe extern "C" fn(Display,Window,*mut Window,*mut c_int,*mut c_int,*mut c_uint,*mut c_uint,*mut c_uint,*mut c_uint)->c_int => "XGetGeometry",
     create:unsafe extern "C" fn(Display,Window,c_int,c_int,c_uint,c_uint,c_uint,c_ulong,c_ulong)->Window => "XCreateSimpleWindow",
     attrs:unsafe extern "C" fn(Display,Window,c_ulong,*mut SetAttrs)->c_int => "XChangeWindowAttributes",
@@ -194,6 +195,21 @@ impl Desktop {
             return Err("XShape 1.1 is required for input transparency.".into());
         }
         Ok(session)
+    }
+    /// Local EGL/DRI video outputs can claim readiness yet paint a black
+    /// window on virtual/remote X servers. Without DRI3 prefer the ordinary
+    /// X11 image output. DRI3 presence alone does not certify hardware.
+    pub fn advertises_dri3(&self) -> bool {
+        let (mut opcode, mut event, mut error) = (0, 0, 0);
+        unsafe {
+            (self.x.extension)(
+                self.d,
+                b"DRI3\0".as_ptr().cast(),
+                &mut opcode,
+                &mut event,
+                &mut error,
+            ) != 0
+        }
     }
     pub fn screen(&self) -> Result<Area> {
         let (mut ri, mut x, mut y, mut w, mut h, mut border, mut depth) = (0, 0, 0, 0, 0, 0, 0);

@@ -2,8 +2,8 @@
 name = "livewall"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.74"
-description = "An independent X11 wallpaper player for local media"
+rust-version = "1.79"
+description = "An independent Linux wallpaper player for local media"
 license = "MIT"
 
 [features]
@@ -14,3 +14,4 @@ web = []
 libc = "0.2"
 libloading = "0.8"
 serde_json = "1.0"
+wayland-client = "0.31"

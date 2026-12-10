@@ -1,6 +1,8 @@
 #![cfg(target_os = "linux")]
 mod media;
 mod runtime;
+mod session;
+mod wayland;
 #[cfg(feature = "web")]
 mod web;
 #[cfg(feature = "web")]
@@ -19,6 +21,7 @@ Usage:
   livewall inspect PATH
   livewall scan ITEMS_DIRECTORY
   livewall monitors [--display DISPLAY]
+  livewall doctor [--backend auto|x11|wayland] [--display DISPLAY] [--json]
 
 PATH is a local video, a trusted local HTML entry, or a matching project.json / directory.
 Video loops muted by default. Ctrl-C or SIGTERM stops playback.
@@ -144,6 +147,39 @@ fn cli() -> Result<()> {
         }
         #[cfg(feature = "web")]
         Some("__web") => web_host::internal(args),
+        Some("doctor") => {
+            let mut choice = session::Choice::Auto;
+            let mut display = None;
+            let mut json_mode = false;
+            while let Some(arg) = args.next() {
+                match arg.to_str() {
+                    Some("--backend") => {
+                        choice = session::Choice::parse(&utf8(args.next(), "--backend")?)?
+                    }
+                    Some("--display") => display = Some(utf8(args.next(), "--display")?),
+                    Some("--json") => json_mode = true,
+                    _ => return Err("doctor accepts --backend, --display and --json.".into()),
+                }
+            }
+            let report = session::inspect_session(session::choose(choice, display)?);
+            if json_mode {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "Session: {}",
+                    report["session"].as_str().unwrap_or("unknown")
+                );
+                println!("{}", report["hint"].as_str().unwrap_or(""));
+                if let Some(e) = report["error"].as_str() {
+                    println!("Detail: {e}");
+                }
+                println!("Run livewall doctor --json for capabilities and installed backends.");
+            }
+            Ok(())
+        }
         Some("monitors") => {
             let mut display = None;
             if let Some(opt) = args.next() {

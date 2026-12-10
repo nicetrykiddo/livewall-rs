@@ -1,10 +1,10 @@
 //! A GUI owns precisely the backend children it starts. Never inspect unrelated
 //! processes, change desktop settings, or shell-expand a user-selected path.
-use crate::{media::Kind, runtime::ChildOwner};
+use crate::{library::Preferences, media::Kind, runtime::ChildOwner};
 use serde_json::Value;
 use std::{
     io::{BufRead, BufReader, Read},
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::{Command, Stdio},
     sync::mpsc::{self, Receiver},
     thread,
@@ -33,6 +33,62 @@ pub struct Playback {
     pub state: State,
     pub item: Item,
     pub software: bool,
+    pub preferences: Preferences,
+}
+/// Preview is a normal window, not an assigned monitor. Native Wayland
+/// wallpaper likewise has no software switch, and experimental HTML does
+/// not offer per-output targeting. Other saved settings remain intact.
+fn playback_arguments(
+    item: &Item,
+    preview: bool,
+    wayland: bool,
+    prefer_software: bool,
+    preferences: &Preferences,
+) -> (Vec<std::ffi::OsString>, bool) {
+    let use_software = item.kind == Kind::Video
+        && (!wayland || preview)
+        && (prefer_software || preferences.software);
+    let mut args = [if preview { "preview" } else { "play" }, "--json"]
+        .into_iter()
+        .map(std::ffi::OsString::from)
+        .collect::<Vec<_>>();
+    if item.kind == Kind::Web {
+        // GUI supplies this only after its separate, in-memory consent gate.
+        args.push("--trust-web".into());
+        if wayland && !preview {
+            args.push("--experimental-web-layer".into());
+        }
+    } else {
+        if use_software {
+            args.push("--software".into());
+        }
+        if preferences.audio {
+            args.extend([
+                "--audio".into(),
+                "--volume".into(),
+                preferences.volume.to_string().into(),
+            ]);
+        }
+        if preferences.speed != 100 {
+            args.extend([
+                "--speed-percent".into(),
+                preferences.speed.to_string().into(),
+            ]);
+        }
+        if preferences.fit == crate::library::Fit::Contain {
+            args.extend(["--fit".into(), "contain".into()]);
+        }
+        if !preferences.loop_video {
+            args.push("--once".into());
+        }
+    }
+    if !preview && (item.kind == Kind::Video || !wayland) {
+        if let Some(monitor) = &preferences.monitor {
+            args.extend(["--monitor".into(), monitor.into()]);
+        }
+    }
+    args.extend(["--".into(), item.path.as_os_str().to_owned()]);
+    (args, use_software)
 }
 impl Playback {
     pub fn start(
@@ -40,22 +96,12 @@ impl Playback {
         preview: bool,
         wayland: bool,
         software: bool,
+        preferences: &Preferences,
     ) -> Result<Self, String> {
-        // Keep using this instance’s binary even if an installed update replaces its pathname.
+        preferences.validate()?;
+        let (args, software) = playback_arguments(item, preview, wayland, software, preferences);
         let mut cmd = Command::new("/proc/self/exe");
-        cmd.arg(if preview { "preview" } else { "play" })
-            .arg("--json");
-        if item.kind == Kind::Web {
-            cmd.arg("--trust-web");
-            if wayland && !preview {
-                cmd.arg("--experimental-web-layer");
-            }
-        }
-        if software {
-            cmd.arg("--software");
-        }
-        cmd.arg("--")
-            .arg(&item.path)
+        cmd.args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -109,6 +155,7 @@ impl Playback {
             state: State::Starting,
             item: item.clone(),
             software,
+            preferences: preferences.clone(),
         })
     }
     pub fn poll(&mut self) -> Option<Event> {
@@ -164,38 +211,9 @@ pub fn friendly(raw: &str) -> String {
     "This wallpaper couldn’t play. Try the included Asterline video or choose another local file."
         .into()
 }
-pub fn display_name(title: Option<String>, path: &Path) -> String {
-    let text = title.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
-        path.file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned()
-    });
-    let clean: String = text
-        .chars()
-        .filter(|c| !c.is_control() && !matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
-        .take(100)
-        .collect();
-    if clean.trim().is_empty() {
-        "Untitled wallpaper".into()
-    } else {
-        clean
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn file_names_are_not_instructions() {
-        assert_eq!(
-            display_name(None, Path::new("/tmp/-- help %s.mp4")),
-            "-- help %s.mp4"
-        );
-        assert_eq!(
-            display_name(Some("A\n\u{202e}B".into()), Path::new("x.mp4")),
-            "AB"
-        );
-    }
     #[test]
     fn error_copy_never_asks_for_a_command() {
         for s in [
@@ -208,5 +226,103 @@ mod tests {
             assert!(!friendly(s).contains("livewall "));
         }
         assert!(friendly("mpvpaper was not found").contains("software manager"));
+    }
+}
+
+#[cfg(test)]
+mod preference_tests {
+    use super::*;
+    use crate::library::Fit;
+
+    fn item(kind: Kind) -> Item {
+        Item {
+            name: "Local fixture".into(),
+            path: "/tmp/local ;$fixture.mp4".into(),
+            kind,
+        }
+    }
+
+    #[test]
+    fn default_gui_video_matches_legacy_argv() {
+        let (args, soft) = playback_arguments(
+            &item(Kind::Video),
+            false,
+            false,
+            false,
+            &Preferences::default(),
+        );
+        assert_eq!(args, ["play", "--json", "--", "/tmp/local ;$fixture.mp4"]);
+        assert!(!soft);
+    }
+
+    #[test]
+    fn video_options_follow_native_backend_and_preview_limits() {
+        let p = Preferences {
+            fit: Fit::Contain,
+            audio: true,
+            volume: 20,
+            speed: 175,
+            loop_video: false,
+            monitor: Some("DP-2".into()),
+            software: true,
+        };
+        let (x11, soft) = playback_arguments(&item(Kind::Video), false, false, false, &p);
+        assert!(soft);
+        assert_eq!(
+            x11,
+            [
+                "play",
+                "--json",
+                "--software",
+                "--audio",
+                "--volume",
+                "20",
+                "--speed-percent",
+                "175",
+                "--fit",
+                "contain",
+                "--once",
+                "--monitor",
+                "DP-2",
+                "--",
+                "/tmp/local ;$fixture.mp4"
+            ]
+        );
+        let (wayland, soft) = playback_arguments(&item(Kind::Video), false, true, true, &p);
+        assert!(!soft);
+        assert!(wayland.iter().any(|a| a == "--monitor"));
+        assert!(wayland.iter().any(|a| a == "--speed-percent"));
+        let (preview, soft) = playback_arguments(&item(Kind::Video), true, true, false, &p);
+        assert!(soft);
+        assert!(!preview.iter().any(|a| a == "--monitor"));
+        assert!(preview.iter().any(|a| a == "--volume"));
+    }
+
+    #[test]
+    fn experimental_web_does_not_inherit_video_or_unsupported_monitor_options() {
+        let p = Preferences {
+            fit: Fit::Contain,
+            audio: true,
+            volume: 20,
+            speed: 50,
+            loop_video: false,
+            monitor: Some("DP-2".into()),
+            software: true,
+        };
+        let (args, soft) = playback_arguments(&item(Kind::Web), false, true, true, &p);
+        assert_eq!(
+            args,
+            [
+                "play",
+                "--json",
+                "--trust-web",
+                "--experimental-web-layer",
+                "--",
+                "/tmp/local ;$fixture.mp4"
+            ]
+        );
+        assert!(!soft);
+        let (x11, _) = playback_arguments(&item(Kind::Web), false, false, false, &p);
+        assert!(x11.iter().any(|arg| arg == "DP-2"));
     }
 }

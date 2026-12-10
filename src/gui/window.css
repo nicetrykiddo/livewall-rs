@@ -98,3 +98,66 @@
 .livewall-window .indicator {
   color: #c6a8c6;
 }
+
+.livewall-window .library-title {
+  color: #eee8ee;
+  font-size: 21px;
+  font-weight: 600;
+}
+
+.livewall-window entry.library-search {
+  background: transparent;
+  color: #eee8ee;
+  border-radius: 0;
+  border: 0;
+  border-bottom: 1px solid #5b4e5e;
+  box-shadow: none;
+  padding: 3px 0;
+}
+
+.livewall-window entry.library-search:focus {
+  border-bottom-color: #e8bfd7;
+}
+
+.livewall-window list.wallpaper-list,
+.livewall-window list.wallpaper-list row {
+  background: transparent;
+  color: #d2c8d3;
+}
+
+.livewall-window list.wallpaper-list row label {
+  padding: 8px 7px;
+}
+
+.livewall-window list.wallpaper-list row:hover {
+  color: #f2e8f1;
+  background: #25202a;
+}
+
+.livewall-window list.wallpaper-list row:selected {
+  color: #f5cede;
+  background: #2b232e;
+}
+
+.livewall-window list.wallpaper-list row:focus {
+  outline: 1px dashed #d2b6d1;
+  outline-offset: -2px;
+}
+
+.livewall-window .action.remove,
+.livewall-window .source-path {
+  color: #a99eac;
+}
+
+.livewall-window .action.remove:disabled {
+  color: #938997;
+}
+
+.livewall-window .preferences > title {
+  color: #e4d4e2;
+  min-height: 30px;
+}
+
+.livewall-window .preferences > title:focus {
+  outline: 1px dashed #d2b6d1;
+}

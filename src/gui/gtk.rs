@@ -1,8 +1,9 @@
 //! Small GTK 3 runtime boundary. GTK is initialized only for the graphical command.
 //! All widget calls and signal callbacks stay on the GTK main thread.
+use crate::library::{Fit, Preferences};
 use libloading::Library;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::VecDeque,
     ffi::{c_char, c_int, c_ulong, c_void, CStr, CString, OsString},
     mem::ManuallyDrop,
@@ -13,6 +14,13 @@ use std::{
 type Obj = *mut c_void;
 type Str = *const c_char;
 type I = c_int;
+
+#[repr(C)]
+struct GSList {
+    data: Obj,
+    next: *mut GSList,
+}
+
 macro_rules! bindings {
     ($(fn $name:ident($($arg:ty),* $(; $v:tt)? ) $(-> $ret:ty)?;)*) => {
         struct Api {
@@ -43,6 +51,29 @@ bindings! {
     fn gtk_style_context_add_provider_for_screen(Obj,Obj,u32);
     fn gtk_stack_set_visible_child_name(Obj,Str);
     fn g_free(Obj);
+    fn g_slist_free(*mut GSList);
+    fn gtk_label_new(Str)->Obj;
+    fn gtk_label_set_xalign(Obj,f32);
+    fn gtk_label_set_ellipsize(Obj,I);
+    fn gtk_label_set_max_width_chars(Obj,I);
+    fn gtk_list_box_insert(Obj,Obj,I);
+    fn gtk_widget_get_parent(Obj)->Obj;
+    fn gtk_list_box_select_row(Obj,Obj);
+    fn gtk_list_box_get_selected_row(Obj)->Obj;
+    fn gtk_list_box_row_get_index(Obj)->I;
+    fn gtk_entry_get_text(Obj)->Str;
+    fn gtk_entry_set_text(Obj,Str);
+    fn gtk_file_chooser_set_select_multiple(Obj,I);
+    fn gtk_file_chooser_get_filenames(Obj)->*mut GSList;
+    fn gtk_combo_box_get_active(Obj)->I;
+    fn gtk_combo_box_set_active(Obj,I);
+    fn gtk_combo_box_text_append_text(Obj,Str);
+    fn gtk_toggle_button_get_active(Obj)->I;
+    fn gtk_toggle_button_set_active(Obj,I);
+    fn gtk_spin_button_get_value_as_int(Obj)->I;
+    fn gtk_spin_button_set_value(Obj,f64);
+    fn gtk_widget_set_visible(Obj,I);
+    fn gtk_label_set_mnemonic_widget(Obj,Obj);
     fn g_timeout_add(u32,unsafe extern "C" fn(Obj)->I,Obj)->u32;
     fn g_source_remove(u32)->I;
     fn g_main_context_iteration(Obj,I)->I;
@@ -60,7 +91,6 @@ bindings! {
     fn gtk_native_dialog_set_modal(Obj,I);
     fn gtk_native_dialog_run(Obj)->I;
     fn gtk_file_chooser_set_local_only(Obj,I);
-    fn gtk_file_chooser_get_filename(Obj)->*mut c_char;
     fn gtk_file_filter_new()->Obj;
     fn gtk_file_filter_set_name(Obj,Str);
     fn gtk_file_filter_add_pattern(Obj,Str);
@@ -136,9 +166,18 @@ pub enum Action {
     Preview,
     Apply,
     Stop,
+    Remove,
+    SaveSettings,
+    ResetSettings,
+    Search,
+    Select,
+    Activate,
     Quit,
 }
-thread_local! { static EVENTS: RefCell<VecDeque<Action>> = const { RefCell::new(VecDeque::new()) }; }
+thread_local! {
+    static EVENTS: RefCell<VecDeque<Action>> = const { RefCell::new(VecDeque::new()) };
+    static ACTIVATED_ROW: Cell<Obj> = const { Cell::new(ptr::null_mut()) };
+}
 unsafe extern "C" fn clicked(_: Obj, tag: Obj) {
     let a = match tag as usize {
         1 => Action::File,
@@ -146,9 +185,20 @@ unsafe extern "C" fn clicked(_: Obj, tag: Obj) {
         3 => Action::Preview,
         4 => Action::Apply,
         5 => Action::Stop,
+        6 => Action::Remove,
+        7 => Action::SaveSettings,
+        8 => Action::ResetSettings,
+        9 => Action::Search,
         _ => return,
     };
     EVENTS.with(|q| q.borrow_mut().push_back(a));
+}
+unsafe extern "C" fn row_changed(_: Obj, _: Obj, _: Obj) {
+    EVENTS.with(|q| q.borrow_mut().push_back(Action::Select));
+}
+unsafe extern "C" fn row_activated(_: Obj, row: Obj, _: Obj) {
+    ACTIVATED_ROW.with(|target| target.set(row));
+    EVENTS.with(|q| q.borrow_mut().push_back(Action::Activate));
 }
 unsafe extern "C" fn closing(_: Obj, _: Obj, _: Obj) -> I {
     EVENTS.with(|q| q.borrow_mut().push_back(Action::Quit));
@@ -162,6 +212,7 @@ pub struct Ui {
     builder: Obj,
     window: Obj,
     timer: u32,
+    rows: RefCell<Vec<(Obj, Obj)>>,
 }
 impl Ui {
     pub fn new() -> Result<Self, String> {
@@ -183,6 +234,7 @@ impl Ui {
                 builder,
                 window,
                 timer: 0,
+                rows: RefCell::default(),
             };
             for (id, action) in [
                 ("file", Action::File),
@@ -190,6 +242,9 @@ impl Ui {
                 ("preview", Action::Preview),
                 ("apply", Action::Apply),
                 ("stop", Action::Stop),
+                ("remove", Action::Remove),
+                ("save-settings", Action::SaveSettings),
+                ("reset-settings", Action::ResetSettings),
             ] {
                 (ui.api.g_signal_connect_data)(
                     ui.obj(id),
@@ -200,6 +255,38 @@ impl Ui {
                     0,
                 );
             }
+            (ui.api.g_signal_connect_data)(
+                ui.obj("search"),
+                c("search-changed").as_ptr(),
+                clicked as *const _,
+                Action::Search as usize as Obj,
+                ptr::null(),
+                0,
+            );
+            (ui.api.g_signal_connect_data)(
+                ui.obj("library"),
+                c("row-selected").as_ptr(),
+                row_changed as *const _,
+                ptr::null_mut(),
+                ptr::null(),
+                0,
+            );
+            for (label, control) in [
+                ("fit-label", "fit"),
+                ("volume-label", "volume"),
+                ("speed-label", "speed"),
+                ("monitor-label", "monitor"),
+            ] {
+                (ui.api.gtk_label_set_mnemonic_widget)(ui.obj(label), ui.obj(control));
+            }
+            (ui.api.g_signal_connect_data)(
+                ui.obj("library"),
+                c("row-activated").as_ptr(),
+                row_activated as *const _,
+                ptr::null_mut(),
+                ptr::null(),
+                0,
+            );
             (ui.api.g_signal_connect_data)(
                 window,
                 c("delete-event").as_ptr(),
@@ -252,6 +339,139 @@ impl Ui {
             (self.api.gtk_stack_set_visible_child_name)(self.obj("artwork"), c(page).as_ptr());
         }
     }
+    pub fn library(&self, items: &[String], selected: Option<usize>) {
+        ACTIVATED_ROW.with(|target| target.set(ptr::null_mut()));
+        unsafe {
+            let list = self.obj("library");
+            let mut rows = self.rows.borrow_mut();
+            for (row, _) in rows.drain(..) {
+                (self.api.gtk_widget_destroy)(row);
+            }
+            for (index, title) in items.iter().enumerate() {
+                let label = (self.api.gtk_label_new)(c(title).as_ptr());
+                (self.api.gtk_label_set_xalign)(label, 0.0);
+                (self.api.gtk_label_set_ellipsize)(label, 3);
+                (self.api.gtk_label_set_max_width_chars)(label, 24);
+                (self.api.gtk_list_box_insert)(list, label, -1);
+                let row = (self.api.gtk_widget_get_parent)(label);
+                (self.api.gtk_widget_set_tooltip_text)(row, c(title).as_ptr());
+                (self.api.gtk_widget_show_all)(row);
+                if Some(index) == selected {
+                    (self.api.gtk_list_box_select_row)(list, row);
+                }
+                rows.push((row, label));
+            }
+        }
+    }
+    pub fn library_label(&self, index: usize, name: &str, active: bool) {
+        if let Some(&(row, label)) = self.rows.borrow().get(index) {
+            let title = if active {
+                format!("●  {name}")
+            } else {
+                name.to_owned()
+            };
+            let tooltip = if active {
+                format!("{name} is the active wallpaper.")
+            } else {
+                format!("Double-click or press Enter to apply {name}.")
+            };
+            unsafe {
+                (self.api.gtk_label_set_text)(label, c(&title).as_ptr());
+                (self.api.gtk_widget_set_tooltip_text)(row, c(&tooltip).as_ptr());
+            }
+        }
+    }
+    pub fn activated_row(&self) -> Option<usize> {
+        // The focused row and selected row may differ in keyboard navigation.
+        // Only resolve the exact object GTK said was activated, and ignore it
+        // if a search rebuild removed that object before we processed the event.
+        let target = ACTIVATED_ROW.with(|target| target.replace(ptr::null_mut()));
+        self.rows
+            .borrow()
+            .iter()
+            .position(|&(row, _)| row == target)
+    }
+    pub fn selected_row(&self) -> Option<usize> {
+        unsafe {
+            let row = (self.api.gtk_list_box_get_selected_row)(self.obj("library"));
+            (!row.is_null()).then(|| (self.api.gtk_list_box_row_get_index)(row) as usize)
+        }
+    }
+    pub fn search(&self) -> String {
+        unsafe {
+            CStr::from_ptr((self.api.gtk_entry_get_text)(self.obj("search")))
+                .to_string_lossy()
+                .into_owned()
+        }
+    }
+    pub fn clear_search(&self) {
+        unsafe {
+            (self.api.gtk_entry_set_text)(self.obj("search"), c("").as_ptr());
+        }
+    }
+    pub fn monitors(&self, outputs: &[String]) {
+        unsafe {
+            for name in outputs {
+                (self.api.gtk_combo_box_text_append_text)(self.obj("monitor"), c(name).as_ptr());
+            }
+        }
+    }
+    pub fn populate_settings(
+        &self,
+        p: &Preferences,
+        outputs: &[String],
+        video: bool,
+        can_target: bool,
+    ) {
+        unsafe {
+            (self.api.gtk_widget_set_visible)(self.obj("video-options"), video.into());
+            (self.api.gtk_widget_set_visible)(self.obj("monitor-row"), can_target.into());
+            (self.api.gtk_combo_box_set_active)(
+                self.obj("fit"),
+                if p.fit == Fit::Contain { 1 } else { 0 },
+            );
+            (self.api.gtk_spin_button_set_value)(self.obj("volume"), f64::from(p.volume));
+            (self.api.gtk_spin_button_set_value)(self.obj("speed"), f64::from(p.speed));
+            for (id, active) in [
+                ("audio", p.audio),
+                ("loop", p.loop_video),
+                ("software", p.software),
+            ] {
+                (self.api.gtk_toggle_button_set_active)(self.obj(id), active.into());
+            }
+            let index = p
+                .monitor
+                .as_ref()
+                .and_then(|want| outputs.iter().position(|name| name == want))
+                .map_or(0, |pos| pos as I + 1);
+            (self.api.gtk_combo_box_set_active)(self.obj("monitor"), index);
+        }
+    }
+    pub fn read_settings(&self, outputs: &[String], video: bool, can_target: bool) -> Preferences {
+        let mut p = Preferences::default();
+        unsafe {
+            if video {
+                p.fit = if (self.api.gtk_combo_box_get_active)(self.obj("fit")) == 1 {
+                    Fit::Contain
+                } else {
+                    Fit::Cover
+                };
+                p.volume = (self.api.gtk_spin_button_get_value_as_int)(self.obj("volume")) as u8;
+                p.speed = (self.api.gtk_spin_button_get_value_as_int)(self.obj("speed")) as u16;
+                p.audio = (self.api.gtk_toggle_button_get_active)(self.obj("audio")) != 0;
+                p.loop_video = (self.api.gtk_toggle_button_get_active)(self.obj("loop")) != 0;
+                p.software = (self.api.gtk_toggle_button_get_active)(self.obj("software")) != 0;
+            }
+            if can_target {
+                let idx = (self.api.gtk_combo_box_get_active)(self.obj("monitor"));
+                p.monitor = idx
+                    .checked_sub(1)
+                    .and_then(|i| outputs.get(i as usize))
+                    .cloned();
+            }
+        }
+        p
+    }
     pub fn next(&mut self, busy: bool) -> Option<Action> {
         unsafe {
             if busy && self.timer == 0 {
@@ -268,7 +488,7 @@ impl Ui {
             EVENTS.with(|q| q.borrow_mut().pop_front())
         }
     }
-    pub fn choose(&self, folder: bool) -> Option<PathBuf> {
+    pub fn choose(&self, folder: bool) -> Vec<PathBuf> {
         unsafe {
             let api = &self.api;
             let d = (api.gtk_file_chooser_native_new)(
@@ -286,6 +506,7 @@ impl Ui {
             (api.gtk_native_dialog_set_modal)(d, 1);
             (api.gtk_file_chooser_set_local_only)(d, 1);
             if !folder {
+                (api.gtk_file_chooser_set_select_multiple)(d, 1);
                 // Glob alternatives preserve uppercase extensions in the chooser.
                 for (name, patterns) in [
                     (
@@ -323,18 +544,22 @@ impl Ui {
                     (api.gtk_file_chooser_add_filter)(d, f);
                 }
             }
-            let result = if (api.gtk_native_dialog_run)(d) == -3 {
-                let p = (api.gtk_file_chooser_get_filename)(d);
-                if p.is_null() {
-                    None
-                } else {
-                    let s = OsString::from_vec(CStr::from_ptr(p).to_bytes().to_vec());
-                    (api.g_free)(p.cast());
-                    Some(PathBuf::from(s))
+            let mut result = Vec::new();
+            if (api.gtk_native_dialog_run)(d) == -3 {
+                let list = (api.gtk_file_chooser_get_filenames)(d);
+                let mut cursor = list;
+                while !cursor.is_null() {
+                    let path = (*cursor).data;
+                    if !path.is_null() {
+                        let name =
+                            OsString::from_vec(CStr::from_ptr(path.cast()).to_bytes().to_vec());
+                        (api.g_free)(path);
+                        result.push(PathBuf::from(name));
+                    }
+                    cursor = (*cursor).next;
                 }
-            } else {
-                None
-            };
+                (api.g_slist_free)(list);
+            }
             (api.g_object_unref)(d);
             result
         }

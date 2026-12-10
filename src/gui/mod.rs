@@ -1,50 +1,156 @@
-//! Front door for people who only want to change their wallpaper. A previous
-//! wallpaper stays alive until a replacement backend reports readiness.
+//! Keep the library selection separate from preview and desktop playback.
+//! A failed replacement must never stop the wallpaper already on-screen.
 mod gtk;
 mod playback;
 use crate::{
+    library::{EntryId, Library, Preferences, DEMO_ID},
     media::{self, Kind},
     runtime::PrivateDir,
     session::{self, Choice, Session},
 };
 use gtk::{Action, Ui};
 use playback::{Event, Item, Playback, State};
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
 struct App {
-    selected: Item,
+    library: Library,
     demo: Item,
     cover: String,
+    visible: Vec<EntryId>,
+    outputs: Vec<String>,
     wayland: bool,
     prefer_software: bool,
-    trusted: bool,
     preview: Option<Playback>,
     pending: Option<Playback>,
+    pending_entry: Option<EntryId>,
     active: Option<Playback>,
+    active_entry: Option<EntryId>,
     message: String,
 }
+
 impl App {
-    fn refresh(&self, u: &Ui) {
-        let demo = self.selected.path == self.demo.path;
-        u.label("selection", &self.selected.name);
-        u.tooltip(
-            "selection",
-            if demo {
-                "Included with LiveWall"
-            } else {
-                self.selected.path.to_str().unwrap_or("Local file")
-            },
+    fn row(&self) -> EntryId {
+        self.library.selected()
+    }
+    fn kind(&self) -> Kind {
+        self.library
+            .entry(self.row())
+            .map_or(Kind::Video, |entry| entry.kind)
+    }
+    fn name(&self) -> &str {
+        self.library
+            .entry(self.row())
+            .map_or(&self.demo.name, |entry| &entry.name)
+    }
+    fn source(&self) -> &Path {
+        self.library
+            .entry(self.row())
+            .map_or(&self.demo.path, |entry| &entry.source)
+    }
+    fn item(&self) -> Result<Item, String> {
+        match self.library.entry(self.row()) {
+            None => Ok(self.demo.clone()),
+            Some(entry) => entry
+                .resolve()
+                .map(|resolved| Item {
+                    name: entry.name.clone(),
+                    path: resolved.file,
+                    kind: resolved.kind,
+                })
+                .map_err(|e| format!("Can’t open this wallpaper. {e}")),
+        }
+    }
+    fn prefs(&self) -> Preferences {
+        self.library
+            .preferences(self.row())
+            .cloned()
+            .unwrap_or_default()
+    }
+    fn target_available(&self) -> bool {
+        !self.outputs.is_empty() && (!self.wayland || self.kind() == Kind::Video)
+    }
+    fn sync_preferences(&self, ui: &Ui) {
+        ui.populate_settings(
+            &self.prefs(),
+            &self.outputs,
+            self.kind() == Kind::Video,
+            self.target_available(),
         );
+    }
+    fn refresh_library(&mut self, ui: &Ui) {
+        let query = ui.search().trim().to_lowercase();
+        let matches = |title: &str| title.to_lowercase().contains(&query);
+        let mut names = Vec::new();
+        self.visible.clear();
+        if matches(&self.demo.name) {
+            names.push(self.demo.name.clone());
+            self.visible.push(DEMO_ID);
+        }
+        for entry in self.library.entries() {
+            if matches(&entry.name) {
+                names.push(entry.name.clone());
+                self.visible.push(entry.id);
+            }
+        }
+        let selection = self.visible.iter().position(|&row| row == self.row());
+        ui.library(&names, selection);
+        let count = self.visible.len();
+        let summary = if query.is_empty() && count == 1 {
+            "1 wallpaper".into()
+        } else if query.is_empty() {
+            format!("{count} wallpapers")
+        } else {
+            format!("{count} matches")
+        };
+        ui.label("library-count", &summary);
+    }
+    fn refresh(&self, u: &Ui) {
+        for (index, &row) in self.visible.iter().enumerate() {
+            let name = self
+                .library
+                .entry(row)
+                .map_or(self.demo.name.as_str(), |entry| &entry.name);
+            u.library_label(index, name, self.active_entry == Some(row));
+        }
+        let demo = self.row() == DEMO_ID;
+        let video = self.kind() == Kind::Video;
+        let ready = video || cfg!(feature = "web");
+        u.label("selection", self.name());
         u.label(
             "kind",
             if demo {
-                "Included wallpaper · Silent loop"
-            } else if self.selected.kind == Kind::Web {
-                "Local web wallpaper"
+                "Included wallpaper"
+            } else if video {
+                "Local video"
             } else {
-                "Local video · Silent loop"
+                "Local web wallpaper"
             },
         );
-        u.cover(&self.cover, demo, self.selected.kind == Kind::Web);
+        let origin = if demo {
+            "Included with LiveWall".into()
+        } else {
+            self.source().to_string_lossy()
+        };
+        u.label("location", &origin);
+        u.tooltip("location", &origin);
+        u.cover(&self.cover, demo, !video);
+        u.sensitive("remove", !demo);
+        u.tooltip(
+            "remove",
+            "Remove this entry. Your original files stay where they are.",
+        );
+        u.sensitive("settings", video || self.target_available());
+        u.tooltip(
+            "software",
+            if self.wayland {
+                "Only affects the separate preview window on Wayland."
+            } else {
+                "Try this if the wallpaper appears black or your graphics driver has trouble."
+            },
+        );
         u.button(
             "preview",
             if self.preview.is_some() {
@@ -53,23 +159,14 @@ impl App {
                 "_Preview"
             },
         );
-        u.sensitive(
-            "preview",
-            self.preview.is_some() || self.selected.kind == Kind::Video || cfg!(feature = "web"),
-        );
+        u.sensitive("preview", self.preview.is_some() || ready);
         u.tooltip(
             "preview",
             "Open a separate preview window without changing your desktop",
         );
-        u.sensitive(
-            "apply",
-            self.pending.is_none()
-                && self
-                    .active
-                    .as_ref()
-                    .map_or(true, |p| p.item.path != self.selected.path),
-        );
+        u.sensitive("apply", self.pending.is_none() && ready);
         u.sensitive("stop", self.active.is_some() || self.pending.is_some());
+        u.label("indicator", if self.active.is_some() { "●" } else { "○" });
         let mut state = match &self.active {
             Some(p) if matches!(p.state, State::Running) => {
                 format!("Wallpaper started: {} (display not confirmed)", p.item.name)
@@ -85,25 +182,118 @@ impl App {
             }
             state.push_str(&format!("Starting wallpaper: {}…", p.item.name));
         }
-        u.label("indicator", if self.active.is_some() { "●" } else { "○" });
         u.label("active", &state);
         u.label("message", &self.message);
     }
-    fn select(&mut self, path: &Path, is_folder: bool) {
-        match media::resolve(path) {
-            Ok(m) => {
+    fn save(&mut self) {
+        if let Err(e) = self.library.save() {
+            self.message = e;
+        }
+    }
+    fn select(&mut self, ui: &Ui, row: EntryId) {
+        if self.row() != row && self.library.select(row) {
+            self.preview.take();
+            self.message.clear();
+            self.sync_preferences(ui);
+            self.save();
+        }
+    }
+    fn import(&mut self, ui: &Ui, paths: Vec<PathBuf>, folder: bool) {
+        if paths.is_empty() {
+            return;
+        }
+        let old_count = self.library.entries().len();
+        let mut last = None;
+        let mut errors = 0;
+        for path in paths {
+            if folder {
+                let paths = folder_sources(&path);
+                if paths.is_empty() {
+                    errors += 1;
+                }
+                for p in paths {
+                    match self.library.import(&p) {
+                        Ok(id) => last = Some(id),
+                        Err(_) => errors += 1,
+                    }
+                }
+            } else {
+                match self.library.import(&path) {
+                    Ok(id) => last = Some(id),
+                    Err(_) => errors += 1,
+                }
+            }
+        }
+        if let Some(id) = last {
+            if self.row() != id && self.library.select(id) {
                 self.preview.take();
-                self.selected = Item { name: playback::display_name(m.title, &m.file), path: m.file, kind: m.kind };
-                self.trusted = false;
-                self.message.clear();
+                self.sync_preferences(ui);
             }
-            Err(_) => {
-                self.message = if is_folder {
-                    "That folder isn’t a supported wallpaper project. Choose a folder containing project.json for a video or web wallpaper, or pick the video or HTML file itself."
+            let added = self.library.entries().len().saturating_sub(old_count);
+            self.message = match (added, errors) {
+                (0, 0) => "Already in your library.".into(),
+                (0, _) => {
+                    "Only the supported wallpapers were selected; they’re already in your library."
+                        .into()
+                }
+                (1, 0) => "Added 1 wallpaper.".into(),
+                (_, 0) => format!("Added {added} wallpapers."),
+                (_, _) => format!("Added {added}. Couldn’t import {errors} selected item(s)."),
+            };
+            ui.clear_search();
+            self.refresh_library(ui);
+            self.save();
+        } else {
+            self.message = if folder {
+                "No supported wallpapers in this folder. Choose a video, local HTML file, or a folder containing a wallpaper project."
+            } else {
+                "That selection couldn’t be imported. Choose a video, local HTML file, or project.json."
+            }.into();
+        }
+    }
+    fn remove(&mut self, ui: &Ui) {
+        let id = self.row();
+        if id == DEMO_ID {
+            return;
+        }
+        let prompt = format!(
+            "Remove “{}” from the library?\n\nYour original files won’t be deleted.",
+            self.name()
+        );
+        if !ui.confirm(&prompt, "Cancel", "Remove") {
+            return;
+        }
+        if self.library.remove(id) {
+            self.preview.take();
+            self.message = "Removed from the library. Your source files are unchanged.".into();
+            ui.clear_search();
+            self.refresh_library(ui);
+            self.sync_preferences(ui);
+            self.save();
+        }
+    }
+    fn update_preferences(&mut self, ui: &Ui, reset: bool) {
+        let prefs = if reset {
+            Preferences::default()
+        } else {
+            ui.read_settings(
+                &self.outputs,
+                self.kind() == Kind::Video,
+                self.target_available(),
+            )
+        };
+        match self.library.set_preferences(self.row(), prefs) {
+            Ok(()) => {
+                self.message = if reset {
+                    "Restored the default settings."
                 } else {
-                    "That file couldn’t be opened. Choose a local video, HTML file or wallpaper project.json."
-                }.into()
+                    "Settings saved. Preview or apply to use them."
+                }
+                .into();
+                self.sync_preferences(ui);
+                self.save();
             }
+            Err(e) => self.message = e,
         }
     }
     fn start(&mut self, u: &Ui, preview: bool) {
@@ -112,37 +302,48 @@ impl App {
             self.message = "Preview closed.".into();
             return;
         }
-        if self.selected.kind == Kind::Web && (!self.trusted || (self.wayland && !preview)) {
+        if !preview && self.pending.is_some() {
+            return;
+        }
+        let item = match self.item() {
+            Ok(item) => item,
+            Err(e) => {
+                self.message = e;
+                return;
+            }
+        };
+        let preferences = self.prefs();
+        if !preview
+            && self
+                .active
+                .as_ref()
+                .is_some_and(|p| p.item.path == item.path && p.preferences == preferences)
+        {
+            self.message = "This wallpaper is already running with these settings.".into();
+            return;
+        }
+        if item.kind == Kind::Web {
             let action = if preview { "Preview" } else { "Apply" };
             let extra = if self.wayland && !preview {
                 " Desktop mode for web wallpapers is experimental on this desktop."
             } else {
                 ""
             };
-            let prompt = format!("{action} “{}”?\n\nThis local web project can run JavaScript. Continue only if you trust its source.{extra}", self.selected.name);
+            let prompt = format!("{action} “{}”?\n\nThis local web project can run JavaScript. Continue only if you trust its source.{extra}", item.name);
             if !u.confirm(&prompt, "Cancel", "Trust and open") {
                 return;
             }
-            self.trusted = true;
         }
-        if !preview
-            && (self.pending.is_some()
-                || self
-                    .active
-                    .as_ref()
-                    .is_some_and(|p| p.item.path == self.selected.path))
-        {
-            return;
-        }
-        let software = self.prefer_software && self.selected.kind == Kind::Video;
-        match Playback::start(&self.selected, preview, self.wayland, software) {
+        let software = self.prefer_software && item.kind == Kind::Video;
+        match Playback::start(&item, preview, self.wayland, software, &preferences) {
             Ok(p) => {
                 if preview {
                     self.preview = Some(p);
                     self.message = "Opening a preview window…".into();
                 } else {
                     self.pending = Some(p);
-                    self.message = "Checking the wallpaper player…".into();
+                    self.pending_entry = Some(self.row());
+                    self.message = "Starting wallpaper…".into();
                 }
             }
             Err(e) => self.message = e,
@@ -152,6 +353,7 @@ impl App {
         let mut changed = false;
         if let Some(Event::Finished(result)) = self.active.as_mut().and_then(Playback::poll) {
             self.active.take();
+            self.active_entry = None;
             self.message = result.err().unwrap_or_else(|| "Wallpaper stopped.".into());
             changed = true;
         }
@@ -170,10 +372,10 @@ impl App {
                     self.message = "Preview is open in a separate window.".into();
                 }
                 Event::Ready => {
-                    let ready = self.pending.take();
-                    self.active = ready;
+                    self.active = self.pending.take();
+                    self.active_entry = self.pending_entry.take();
                     self.preview.take();
-                    self.message = "Minimize LiveWall to keep it running.".into();
+                    self.message = "Minimize LiveWall to keep your wallpaper running.".into();
                 }
                 Event::Finished(result) => {
                     let Some(old) = slot.take() else {
@@ -186,11 +388,20 @@ impl App {
                         && (!self.wayland || preview)
                         && session::executable("mpv")
                     {
-                        if let Ok(retry) = Playback::start(&old.item, preview, self.wayland, true) {
+                        if let Ok(retry) = Playback::start(
+                            &old.item,
+                            preview,
+                            self.wayland,
+                            true,
+                            &old.preferences,
+                        ) {
                             *slot = Some(retry);
                             self.message = "Trying a different video output…".into();
                             continue;
                         }
+                    }
+                    if !preview {
+                        self.pending_entry = None;
                     }
                     self.message = result.err().unwrap_or_else(|| {
                         if preview {
@@ -205,9 +416,32 @@ impl App {
         changed
     }
 }
+
+// Add a selected project as one item, or browse one level of a collection.
+// Don't recurse into arbitrary trees or follow subdirectory symlinks.
+fn folder_sources(path: &Path) -> Vec<PathBuf> {
+    if path.join("project.json").is_file() {
+        return vec![path.to_path_buf()];
+    }
+    let Ok(list) = fs::read_dir(path) else {
+        return Vec::new();
+    };
+    let mut entries = Vec::new();
+    for e in list.take(2048).flatten() {
+        let Ok(kind) = e.file_type() else { continue };
+        let p = e.path();
+        if (kind.is_dir() && p.join("project.json").is_file())
+            || (kind.is_file() && media::resolve(&p).is_ok())
+        {
+            entries.push(p);
+        }
+    }
+    entries.sort();
+    entries
+}
+
 pub fn run() -> Result<(), String> {
     let mut ui = Ui::new()?;
-    // Keep both bundled assets independent of install location and cwd.
     let assets = PrivateDir::new()?;
     let path = assets.path().join("Asterline.mp4");
     let cover = assets.path().join("Asterline.jpg");
@@ -226,31 +460,83 @@ pub fn run() -> Result<(), String> {
         }
         _ => false,
     };
+    let outputs = match &session {
+        Session::X11(display) => crate::x11::monitors(display)
+            .unwrap_or_default()
+            .into_keys()
+            .collect(),
+        Session::Wayland => crate::wayland::probe()
+            .ok()
+            .filter(|caps| caps.mpvpaper_protocol().is_ok())
+            .map(|caps| caps.outputs.into_values().filter_map(|o| o.name).collect())
+            .unwrap_or_default(),
+        Session::Headless => Vec::new(),
+    };
+    let (library, message) = match Library::load() {
+        Ok(library) => (library, String::new()),
+        Err(e) => (
+            Library::temporary(),
+            format!("{e} You can still try the included wallpaper."),
+        ),
+    };
     let mut app = App {
-        selected: demo.clone(),
+        library,
         demo,
         cover: cover.to_string_lossy().into_owned(),
+        visible: Vec::new(),
+        outputs,
         wayland: session == Session::Wayland,
         prefer_software,
-        trusted: false,
         preview: None,
         pending: None,
+        pending_entry: None,
         active: None,
-        message: String::new(),
+        active_entry: None,
+        message,
     };
+    ui.monitors(&app.outputs);
+    app.refresh_library(&ui);
     app.refresh(&ui);
     ui.show();
+    app.sync_preferences(&ui);
     loop {
         let event = ui.next(app.preview.is_some() || app.pending.is_some() || app.active.is_some());
         let mut changed = app.poll();
         if let Some(a) = event {
             changed = true;
-            match a{
-            Action::File|Action::Folder=>{let folder=matches!(a,Action::Folder);if let Some(p)=ui.choose(folder){app.select(&p,folder);}},
-            Action::Preview=>app.start(&ui,true),Action::Apply=>app.start(&ui,false),
-            Action::Stop=>{app.pending.take();app.active.take();app.message="Wallpaper stopped. Your previous desktop is back.".into();},
-            Action::Quit=>{if (app.active.is_none() && app.pending.is_none()) || ui.confirm("Stop the wallpaper and quit LiveWall?\n\nTo keep your wallpaper running, choose Keep open and minimize LiveWall.","Keep open","Stop and quit"){break;}}
-        }
+            match a {
+                Action::File | Action::Folder => {
+                    let folder = matches!(a, Action::Folder);
+                    app.import(&ui, ui.choose(folder), folder);
+                }
+                Action::Select => {
+                    if let Some(&row) = ui.selected_row().and_then(|i| app.visible.get(i)) { app.select(&ui, row); }
+                }
+                Action::Activate => {
+                    if let Some(&row) = ui.activated_row().and_then(|i| app.visible.get(i)) {
+                        app.select(&ui, row);
+                        app.start(&ui, false);
+                    }
+                }
+                Action::Search => app.refresh_library(&ui),
+                Action::Preview => app.start(&ui, true),
+                Action::Apply => app.start(&ui, false),
+                Action::Remove => app.remove(&ui),
+                Action::SaveSettings => app.update_preferences(&ui, false),
+                Action::ResetSettings => app.update_preferences(&ui, true),
+                Action::Stop => {
+                    app.pending.take();
+                    app.active.take();
+                    app.active_entry = None;
+                    app.pending_entry = None;
+                    app.message = "Wallpaper stopped. Your previous desktop is back.".into();
+                }
+                Action::Quit => {
+                    if (app.active.is_none() && app.pending.is_none()) || ui.confirm(
+                        "Stop the wallpaper and quit LiveWall?\n\nTo keep your wallpaper running, choose Keep open and minimize LiveWall.",
+                        "Keep open", "Stop and quit") { break; }
+                }
+            }
         }
         if changed {
             app.refresh(&ui);

@@ -33,6 +33,15 @@ bindings! {
     fn gtk_builder_new_from_string(Str,isize)->Obj;
     fn gtk_builder_get_object(Obj,Str)->Obj;
     fn g_object_unref(Obj);
+    fn g_object_get(Obj,Str; ...);
+    fn g_object_set(Obj,Str; ...);
+    fn g_error_free(Obj);
+    fn gtk_settings_get_default()->Obj;
+    fn gdk_screen_get_default()->Obj;
+    fn gtk_css_provider_new()->Obj;
+    fn gtk_css_provider_load_from_data(Obj,Str,isize,*mut Obj)->I;
+    fn gtk_style_context_add_provider_for_screen(Obj,Obj,u32);
+    fn gtk_stack_set_visible_child_name(Obj,Str);
     fn g_free(Obj);
     fn g_timeout_add(u32,unsafe extern "C" fn(Obj)->I,Obj)->u32;
     fn g_source_remove(u32)->I;
@@ -41,6 +50,7 @@ bindings! {
     fn gtk_widget_set_sensitive(Obj,I);
     fn gtk_widget_set_tooltip_text(Obj,Str);
     fn gtk_widget_show_all(Obj);
+    fn gtk_window_set_title(Obj,Str);
     fn gtk_widget_destroy(Obj);
     fn gtk_label_set_text(Obj,Str);
     fn gtk_button_set_label(Obj,Str);
@@ -62,6 +72,61 @@ bindings! {
 }
 fn c(s: &str) -> CString {
     CString::new(s.replace('\0', "�")).unwrap()
+}
+
+// User-selected high-contrast themes take precedence over our palette. All
+// widgets remain normal GTK controls with their keyboard and screen-reader roles.
+unsafe fn appearance(api: &Api) {
+    let settings = (api.gtk_settings_get_default)();
+    let mut theme: *mut c_char = ptr::null_mut();
+    (api.g_object_get)(
+        settings,
+        c("gtk-theme-name").as_ptr(),
+        &mut theme as *mut *mut c_char,
+        ptr::null::<c_char>(),
+    );
+    let high_contrast = (!theme.is_null()
+        && CStr::from_ptr(theme)
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .contains("highcontrast"))
+        || std::env::var("GTK_THEME")
+            .is_ok_and(|theme| theme.to_ascii_lowercase().contains("highcontrast"));
+    if !theme.is_null() {
+        (api.g_free)(theme.cast());
+    }
+    if high_contrast {
+        return;
+    }
+    // Affect only LiveWall's process. Platform-owned file chooser portals can
+    // still follow the desktop theme.
+    (api.g_object_set)(
+        settings,
+        c("gtk-application-prefer-dark-theme").as_ptr(),
+        1 as I,
+        ptr::null::<c_char>(),
+    );
+    let css = include_str!("window.css");
+    let provider = (api.gtk_css_provider_new)();
+    let mut error = ptr::null_mut();
+    if (api.gtk_css_provider_load_from_data)(
+        provider,
+        css.as_ptr().cast(),
+        css.len() as isize,
+        &mut error,
+    ) != 0
+    {
+        // GTK_STYLE_PROVIDER_PRIORITY_APPLICATION; user CSS remains higher.
+        (api.gtk_style_context_add_provider_for_screen)(
+            (api.gdk_screen_get_default)(),
+            provider,
+            600,
+        );
+    }
+    if !error.is_null() {
+        (api.g_error_free)(error);
+    }
+    (api.g_object_unref)(provider);
 }
 
 #[derive(Copy, Clone)]
@@ -105,12 +170,14 @@ impl Ui {
             if (api.gtk_init_check)(ptr::null_mut(), ptr::null_mut()) == 0 {
                 return Err("Open LiveWall from a graphical desktop session.".into());
             }
+            appearance(&api);
             let xml = include_str!("window.ui");
             let builder = (api.gtk_builder_new_from_string)(c(xml).as_ptr(), xml.len() as isize);
             if builder.is_null() {
                 return Err("LiveWall could not open its window.".into());
             }
             let window = (api.gtk_builder_get_object)(builder, c("window").as_ptr());
+            (api.gtk_window_set_title)(window, c("LiveWall").as_ptr());
             let ui = Self {
                 api,
                 builder,
@@ -164,17 +231,25 @@ impl Ui {
     pub fn tooltip(&self, id: &str, text: &str) {
         unsafe { (self.api.gtk_widget_set_tooltip_text)(self.obj(id), c(text).as_ptr()) }
     }
-    pub fn cover(&self, image: Option<&str>, web: bool) {
+    pub fn cover(&self, image: &str, demo: bool, web: bool) {
         unsafe {
-            if let Some(p) = image {
-                (self.api.gtk_image_set_from_file)(self.obj("cover"), c(p).as_ptr())
+            let page = if demo {
+                (self.api.gtk_image_set_from_file)(self.obj("cover"), c(image).as_ptr());
+                "demo"
             } else {
+                let icon = if web {
+                    "text-html-symbolic"
+                } else {
+                    "video-x-generic-symbolic"
+                };
                 (self.api.gtk_image_set_from_icon_name)(
-                    self.obj("cover"),
-                    c(if web { "text-html" } else { "video-x-generic" }).as_ptr(),
+                    self.obj("local-icon"),
+                    c(icon).as_ptr(),
                     6,
-                )
-            }
+                );
+                "local"
+            };
+            (self.api.gtk_stack_set_visible_child_name)(self.obj("artwork"), c(page).as_ptr());
         }
     }
     pub fn next(&mut self, busy: bool) -> Option<Action> {

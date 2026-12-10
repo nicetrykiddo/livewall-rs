@@ -1,0 +1,100 @@
+/* Scoped to LiveWall's window; native choosers and dialogs keep their theme. */
+.livewall-window,
+.livewall-window viewport {
+  background-color: #18161c;
+  color: #eee8ee;
+}
+
+.livewall-window.solid-csd decoration {
+  background-color: #18161c;
+  border: 1px solid #332c38;
+  padding: 0;
+  margin: 0;
+  box-shadow: none;
+}
+
+.livewall-window headerbar {
+  background: #18161c;
+  color: #eee8ee;
+  border: none;
+  box-shadow: none;
+  padding: 2px 14px;
+  min-height: 36px;
+}
+
+.livewall-window headerbar button.titlebutton,
+.livewall-window button.action {
+  color: #ded5de;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: none;
+  box-shadow: none;
+  text-shadow: none;
+  -gtk-icon-shadow: none;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+.livewall-window button.action {
+  padding: 1px 6px;
+  min-height: 34px;
+  margin-left: -6px;
+}
+
+.livewall-window button.action.playback {
+  min-height: 38px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.livewall-window button.action.apply {
+  color: #f2c9df;
+}
+
+.livewall-window button.action:hover,
+.livewall-window headerbar button.titlebutton:hover {
+  background-color: #29242e;
+  color: #fff2fb;
+}
+
+.livewall-window button.action:active,
+.livewall-window headerbar button.titlebutton:active {
+  background-color: #352b3b;
+}
+
+.livewall-window button.action:focus,
+.livewall-window headerbar button.titlebutton:focus {
+  outline: 1px dashed #d2b6d1;
+  outline-offset: -3px;
+}
+
+.livewall-window button.action:disabled {
+  color: #938997;
+}
+
+.livewall-window headerbar .title {
+  color: #dbccdc;
+  font-weight: 600;
+  letter-spacing: 0;
+  font-size: 12px;
+}
+
+.livewall-window .selection {
+  font-size: 32px;
+  font-weight: 500;
+  letter-spacing: -0.65px;
+}
+
+.livewall-window .media-detail,
+.livewall-window .feedback {
+  color: #bcb1bf;
+  font-size: 13px;
+}
+
+.livewall-window .feedback {
+  margin-top: 3px;
+}
+
+.livewall-window .local-icon,
+.livewall-window .indicator {
+  color: #c6a8c6;
+}

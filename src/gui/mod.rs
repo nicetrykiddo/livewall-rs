@@ -37,17 +37,14 @@ impl App {
         u.label(
             "kind",
             if demo {
-                "Included with LiveWall · Silent video loop"
+                "Included wallpaper · Silent loop"
             } else if self.selected.kind == Kind::Web {
-                "Local web wallpaper · Only open projects you trust."
+                "Local web wallpaper"
             } else {
-                "Local video · Loops without sound"
+                "Local video · Silent loop"
             },
         );
-        u.cover(
-            demo.then_some(&self.cover).map(String::as_str),
-            self.selected.kind == Kind::Web,
-        );
+        u.cover(&self.cover, demo, self.selected.kind == Kind::Web);
         u.button(
             "preview",
             if self.preview.is_some() {
@@ -88,6 +85,7 @@ impl App {
             }
             state.push_str(&format!("Starting wallpaper: {}…", p.item.name));
         }
+        u.label("indicator", if self.active.is_some() { "●" } else { "○" });
         u.label("active", &state);
         u.label("message", &self.message);
     }
@@ -97,11 +95,7 @@ impl App {
                 self.preview.take();
                 self.selected = Item { name: playback::display_name(m.title, &m.file), path: m.file, kind: m.kind };
                 self.trusted = false;
-                self.message = if m.kind == Kind::Web {
-                    "Preview this local web project in a separate window, or apply it to your desktop."
-                } else {
-                    "Preview opens a separate window. Your desktop won’t change."
-                }.into();
+                self.message.clear();
             }
             Err(_) => {
                 self.message = if is_folder {
@@ -242,7 +236,7 @@ pub fn run() -> Result<(), String> {
         preview: None,
         pending: None,
         active: None,
-        message: "Preview the included wallpaper or choose one of your own.".into(),
+        message: String::new(),
     };
     app.refresh(&ui);
     ui.show();

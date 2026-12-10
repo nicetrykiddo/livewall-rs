@@ -1,94 +1,186 @@
 #![cfg(target_os = "linux")]
 mod media;
 mod runtime;
+#[cfg(feature = "web")]
+mod web;
+#[cfg(feature = "web")]
+mod web_host;
 mod x11;
 
 use std::{ffi::OsString, path::PathBuf, process::ExitCode};
-type Result<T> = std::result::Result<T,String>;
+type Result<T> = std::result::Result<T, String>;
 
-const HELP:&str="Livewall — independent local wallpaper player for Linux X11
+const HELP: &str = "Livewall — independent local wallpaper player for Linux X11
 
 Usage:
   livewall play PATH [--display DISPLAY] [--monitor OUTPUT] [--software]
-                     [--fit cover|contain] [--managed] [--audio] [--once] [--json]
+                     [--fit cover|contain] [--managed] [--audio] [--once] [--json] [--trust-web]
   livewall preview PATH [--display DISPLAY] [--software] [--audio] [--once] [--json]
   livewall inspect PATH
   livewall scan ITEMS_DIRECTORY
   livewall monitors [--display DISPLAY]
 
-PATH is a local video, a project.json with type=video, or a directory that contains one.
+PATH is a local video, a trusted local HTML entry, or a matching project.json / directory.
 Video loops muted by default. Ctrl-C or SIGTERM stops playback.
+Use --trust-web only for HTML/CSS/JavaScript you trust. No external URLs or remote scripts.
 ";
 
-fn utf8(value:Option<OsString>,flag:&str)->Result<String> {
-    value.ok_or_else(||format!("{flag} requires a value."))?
-        .into_string().map_err(|_|format!("{flag} requires a valid UTF-8 value."))
+fn utf8(value: Option<OsString>, flag: &str) -> Result<String> {
+    value
+        .ok_or_else(|| format!("{flag} requires a value."))?
+        .into_string()
+        .map_err(|_| format!("{flag} requires a valid UTF-8 value."))
 }
-fn exact_path<I:Iterator<Item=OsString>>(mut args:I,action:&str)->Result<PathBuf> {
-    let path=PathBuf::from(args.next().ok_or_else(||format!("{action} requires a path."))?);
-    if args.next().is_some() {return Err(format!("{action} takes exactly one path."));}
+fn exact_path<I: Iterator<Item = OsString>>(mut args: I, action: &str) -> Result<PathBuf> {
+    let path = PathBuf::from(
+        args.next()
+            .ok_or_else(|| format!("{action} requires a path."))?,
+    );
+    if args.next().is_some() {
+        return Err(format!("{action} takes exactly one path."));
+    }
     Ok(path)
 }
-fn playback<I:Iterator<Item=OsString>>(mut args:I,preview:bool)->Result<()> {
-    let mut options=runtime::Options{preview,..Default::default()};
-    let mut path=None;let mut display=None;
-    while let Some(arg)=args.next() {
+fn playback<I: Iterator<Item = OsString>>(mut args: I, preview: bool) -> Result<()> {
+    let mut options = runtime::Options {
+        preview,
+        ..Default::default()
+    };
+    let mut path = None;
+    let mut display = None;
+    while let Some(arg) = args.next() {
         match arg.to_str() {
-            Some("--")=>{
-                let value=args.next().ok_or("Missing path after --.")?;
+            Some("--") => {
+                let value = args.next().ok_or("Missing path after --.")?;
                 if path.replace(PathBuf::from(value)).is_some() || args.next().is_some() {
                     return Err("Give exactly one media path.".into());
                 }
                 break;
-            },
-            Some("--display")=>display=Some(utf8(args.next(),"--display")?),
-            Some("--monitor") if !preview=>options.monitor=Some(utf8(args.next(),"--monitor")?),
-            Some("--software")=>options.software=true,
-            Some("--managed") if !preview=>options.managed=true,
-            Some("--audio")=>options.audio=true,
-            Some("--once")=>options.once=true,
-            Some("--json")=>options.json=true,
-            Some("--fit") if !preview=>options.contain=match utf8(args.next(),"--fit")?.as_str(){
-                "cover"=>false,"contain"=>true,_=>return Err("--fit must be cover or contain.".into())
-            },
-            Some("-h"|"--help")=>{print!("{HELP}");return Ok(());},
-            Some(s) if s.starts_with('-')=>return Err(format!("Unknown option {s:?}; use -- before a path starting with '-'.")),
-            _=>if path.replace(PathBuf::from(arg)).is_some() {return Err("Give exactly one media path.".into());}
+            }
+            Some("--display") => display = Some(utf8(args.next(), "--display")?),
+            Some("--monitor") if !preview => {
+                options.monitor = Some(utf8(args.next(), "--monitor")?)
+            }
+            Some("--software") => options.software = true,
+            Some("--managed") if !preview => options.managed = true,
+            Some("--audio") => options.audio = true,
+            Some("--trust-web") if !preview => options.trust_web = true,
+            Some("--once") => options.once = true,
+            Some("--json") => options.json = true,
+            Some("--fit") if !preview => {
+                options.contain = match utf8(args.next(), "--fit")?.as_str() {
+                    "cover" => false,
+                    "contain" => true,
+                    _ => return Err("--fit must be cover or contain.".into()),
+                }
+            }
+            Some("-h" | "--help") => {
+                print!("{HELP}");
+                return Ok(());
+            }
+            Some(s) if s.starts_with('-') => {
+                return Err(format!(
+                    "Unknown option {s:?}; use -- before a path starting with '-'."
+                ))
+            }
+            _ => {
+                if path.replace(PathBuf::from(arg)).is_some() {
+                    return Err("Give exactly one media path.".into());
+                }
+            }
         }
     }
-    let m=media::resolve(&path.ok_or("Give a local media path.")?)?;
-    runtime::run(&m,&options,x11::session_display(display)?)
-}
-fn cli()->Result<()> {
-    let mut args=std::env::args_os().skip(1);
-    let Some(command)=args.next() else {print!("{HELP}");return Ok(());};
-    match command.to_str() {
-        Some("play")=>playback(args,false),
-        Some("preview")=>playback(args,true),
-        Some("inspect")=>{
-            let m=media::resolve(&exact_path(args,"inspect")?)?;
-            println!("{}",serde_json::to_string_pretty(&m.json()).map_err(|e|e.to_string())?);Ok(())
-        },
-        Some("scan")=>{
-            let value=media::scan(&exact_path(args,"scan")?)?;
-            println!("{}",serde_json::to_string_pretty(&value).map_err(|e|e.to_string())?);Ok(())
-        },
-        Some("monitors")=>{
-            let mut display=None;
-            if let Some(opt)=args.next() {
-                if opt!="--display" {return Err("monitors accepts only --display DISPLAY.".into());}
-                display=Some(utf8(args.next(),"--display")?);
-                if args.next().is_some(){return Err("Unexpected argument.".into());}
+    let m = media::resolve(&path.ok_or("Give a local media path.")?)?;
+    match m.kind {
+        media::Kind::Video => runtime::run(&m, &options, x11::session_display(display)?),
+        media::Kind::Web => {
+            if preview {
+                return Err("For a local web wallpaper use play PATH --trust-web.".into());
             }
-            let name=x11::session_display(display)?;
-            for (output,area) in x11::monitors(&name)? {println!("{output}\t{}",area.json());}
-            Ok(())
-        },
-        Some("-h"|"--help"|"help")=>{print!("{HELP}");Ok(())},
-        Some("-V"|"--version")=>{println!("livewall {}",env!("CARGO_PKG_VERSION"));Ok(())},
-        _=>Err(format!("Unknown command {:?}; see livewall --help.",command)),
+            if !options.trust_web {
+                return Err(
+                    "HTML can run JavaScript. Pass --trust-web only for a local project you trust."
+                        .into(),
+                );
+            }
+            if options.audio || options.once || options.contain || options.software {
+                return Err("The --audio, --once, --software and --fit contain options apply to video only.".into());
+            }
+            #[cfg(feature = "web")]
+            {
+                web_host::run(&m, &options, x11::session_display(display)?)
+            }
+            #[cfg(not(feature = "web"))]
+            {
+                Err("This build does not include the native WebKitGTK backend.".into())
+            }
+        }
     }
 }
-fn main()->ExitCode {
-    match cli(){Ok(())=>ExitCode::SUCCESS,Err(e)=>{eprintln!("livewall: {e}");ExitCode::FAILURE}}
+fn cli() -> Result<()> {
+    let mut args = std::env::args_os().skip(1);
+    let Some(command) = args.next() else {
+        print!("{HELP}");
+        return Ok(());
+    };
+    match command.to_str() {
+        Some("play") => playback(args, false),
+        Some("preview") => playback(args, true),
+        Some("inspect") => {
+            let m = media::resolve(&exact_path(args, "inspect")?)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&m.json()).map_err(|e| e.to_string())?
+            );
+            Ok(())
+        }
+        Some("scan") => {
+            let value = media::scan(&exact_path(args, "scan")?)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?
+            );
+            Ok(())
+        }
+        #[cfg(feature = "web")]
+        Some("__web") => web_host::internal(args),
+        Some("monitors") => {
+            let mut display = None;
+            if let Some(opt) = args.next() {
+                if opt != "--display" {
+                    return Err("monitors accepts only --display DISPLAY.".into());
+                }
+                display = Some(utf8(args.next(), "--display")?);
+                if args.next().is_some() {
+                    return Err("Unexpected argument.".into());
+                }
+            }
+            let name = x11::session_display(display)?;
+            for (output, area) in x11::monitors(&name)? {
+                println!("{output}\t{}", area.json());
+            }
+            Ok(())
+        }
+        Some("-h" | "--help" | "help") => {
+            print!("{HELP}");
+            Ok(())
+        }
+        Some("-V" | "--version") => {
+            println!("livewall {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        _ => Err(format!(
+            "Unknown command {:?}; see livewall --help.",
+            command
+        )),
+    }
+}
+fn main() -> ExitCode {
+    match cli() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("livewall: {e}");
+            ExitCode::FAILURE
+        }
+    }
 }

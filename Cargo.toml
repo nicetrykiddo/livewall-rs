@@ -6,6 +6,10 @@ rust-version = "1.74"
 description = "An independent X11 wallpaper player for local media"
 license = "MIT"
 
+[features]
+default = ["web"]
+web = []
+
 [dependencies]
 libc = "0.2"
 libloading = "0.8"

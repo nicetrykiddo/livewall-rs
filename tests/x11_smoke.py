@@ -271,8 +271,18 @@ def video_suite(binary, work, fixture, sample, monitor, screenshot):
 
 def web_suite(binary, work, entry, screenshot):
     w,h=rectangle(int(run("xwininfo", "-root").stdout.split("Window id: ",1)[1].split()[0],16))[2:]
-    denied = run(str(binary), "play", str(entry), ok=False)
-    assert denied.returncode and "--trust-web" in denied.stderr, denied.stderr
+    for mode in ("preview", "play"):
+        denied = run(str(binary), mode, str(entry), ok=False)
+        assert denied.returncode and "--trust-web" in denied.stderr, denied.stderr
+    with player(binary, "preview", entry, work, "web-preview", "--trust-web") as (p, info):
+        assert info["preview"] and info["backend"] == "webkitgtk-preview" and info["window"] is None, info
+        tree = run("xwininfo", "-root", "-tree").stdout
+        win = int(re.search(r'(0x[0-9a-fA-F]+) "LiveWall web preview"', tree)[1], 16)
+        props = run("xprop", "-id", hex(win), "_NET_WM_WINDOW_TYPE").stdout
+        assert "_NET_WM_WINDOW_TYPE_NORMAL" in props, props
+        x, y, width, height = rectangle(win)
+        changed = pixels_move(width, height, x, y, required_changes=2)
+        print(f"PASS normal web preview window: {changed} moving samples; untrusted previews rejected.", flush=True)
     with player(binary, "play", entry, work, "web", "--trust-web") as (p,info):
         assert info["state"] == "playing" and info["backend"] == "webkitgtk", info
         assert info.get("window"), info

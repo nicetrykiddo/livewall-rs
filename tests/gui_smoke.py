@@ -23,7 +23,11 @@ def target(title, minimum_width=2):
         raw, re.M,
     ):
         if int(width) >= minimum_width:
-            return int(wid, 16)
+            # The X window exists before GTK shows it. Trying to focus that
+            # unmapped window with XTest fails with BadMatch on Xvfb.
+            window = run("xwininfo", "-id", wid, ok=False)
+            if window.returncode == 0 and "Map State: IsViewable" in window.stdout:
+                return int(wid, 16)
     return None
 
 
@@ -122,7 +126,13 @@ def main():
                 keys.press(main, "Alt_L", "p")
                 preview = wait("GUI video preview", lambda: target("Livewall preview"))
                 assert not target("livewall", minimum_width=500), "preview changed wallpaper"
-                x, y, w, h = rectangle(preview)
+                def configured_preview():
+                    geometry = rectangle(preview)
+                    # mpv initially maps a placeholder and moves/resizes the
+                    # window after decoding the 384×216 fixture's first frame.
+                    return geometry if geometry[2:] == (384, 216) else None
+
+                x, y, w, h = wait("preview at decoded video geometry", configured_preview)
                 assert pixels_move(w, h, x, y, required_changes=2) > 0
                 keys.press(main, "Alt_L", "p")
                 wait("preview toggles closed", lambda: not target("Livewall preview"))

@@ -18,9 +18,34 @@ Then run this **without sudo**:
 cargo build --release --locked && ./scripts/install-app.sh
 ```
 
-From then on, open **LiveWall** in your applications menu. Try the bundled Asterline video or select **Choose file…** to pick your own. Use **Preview** for a video, then **Apply wallpaper** on a supported desktop. **Stop wallpaper** ends playback without changing your desktop’s saved background. No terminal is needed after setup. On Wayland, native wallpaper placement depends on your compositor and the [backend requirements below](#check-your-desktop-first); use Preview if placement is unavailable. Add the optional [HTML dependencies](#install-the-runtime-tools) only if you plan to open HTML wallpapers.
+From then on, open **LiveWall** in your applications menu. No terminal is needed after setup. If you already have the executable on your PATH, `livewall gui` opens the same app.
 
-The installer copies the built app, the sample video, an icon and a launcher into your user data directory; it doesn’t add autostart or change desktop settings. If it doesn’t appear right away, reopen your app menu. To upgrade, build and run the same install command again. To remove the app-menu installation, run `./scripts/install-app.sh --uninstall`.
+The installer copies the built app, the sample video, an icon and a launcher into your user data directory; it doesn’t add autostart or change desktop settings. If it doesn’t appear right away, reopen your app menu. To upgrade, build and run the same install command again. To remove the app-menu installation, run `./scripts/install-app.sh --uninstall`. This leaves your library and personal media in place.
+
+## Build your wallpaper library
+
+**Switch wallpapers:** Select an item in **Library**, then choose **Apply wallpaper**. For a shortcut, double-click a library row or press **Enter** while the selected row has focus. Preview is optional.
+
+A single click only selects the item shown in the details pane. A dot in the library and the wallpaper status show what LiveWall is already running, even when you’ve selected something else.
+
+1. Try the bundled **Asterline** video, or use **Choose files…** to pick one or more local wallpapers. **Add folder…** can open a supported `project.json` project or import supported files and project folders immediately inside the selected folder. It does not scan recursively.
+2. Use **Find a wallpaper** to filter the library, then select an item. **Preview** opens a separate playback window without changing your desktop or stopping the active wallpaper. Use **Close preview** when you’re done. Preview can still work when your desktop does not support wallpaper placement.
+3. Open **Playback settings** to customize that item. **Save settings** keeps its choices. Changes apply the next time you preview or apply the item, not to playback already running. **Reset defaults** restores and saves the selected item’s original settings.
+4. Use **Stop wallpaper** to stop the applied wallpaper without touching your desktop’s saved background. Keep LiveWall open or minimized while your wallpaper runs.
+
+The library keeps references to local files, not copies. If you move a source file, add it from its new location. **Remove from library** removes the entry and its saved settings without deleting the original. The library, last selection and saved choices are kept per user in `${XDG_CONFIG_HOME:-$HOME/.config}/livewall/library.json`. LiveWall does not automatically apply the last wallpaper on launch.
+
+Supported inputs are MP4, M4V, MOV, WebM, MKV, AVI, OGV and GIF (decoded by system mpv), local HTML/HTM entry points, or matching `project.json` projects of type `video` or `web`. For HTML, install [WebKitGTK 4.1](#install-the-runtime-tools) and confirm that you trust the source each time you preview or apply it. The shortcuts don’t skip this prompt. Remote pages, proprietary scene files and applications are not supported.
+
+### Playback settings
+
+Settings belong to the selected library item. Videos start with **Fill screen**, muted sound, normal speed and looping. Use **Fit whole video** to keep the full frame visible instead of cropping it.
+
+| Setting | Where it applies |
+| --- | --- |
+| **Framing**, **Play with sound**, **Volume %** (0–100%), **Speed %** (25–400%) and **Loop video** | Video preview and wallpaper on a supported video backend. Volume applies when sound is enabled. These are not HTML controls. |
+| **Use software video output** | X11 video playback and Wayland video preview. Not native Wayland wallpaper playback. |
+| **Screen** | X11 wallpaper playback when LiveWall finds an output, and Wayland video wallpaper with named outputs. It does not move the preview window. Experimental Wayland HTML uses the compositor’s chosen output. |
 
 ## Check your desktop first
 
@@ -63,14 +88,15 @@ With the dependencies installed, `cargo install --path . --locked` puts the comm
 
 ```sh
 livewall play sample/asterline.mp4
+livewall preview sample/orbit.html --trust-web
 livewall play sample/orbit.html --trust-web
 # Explicitly opt in to experimental native Wayland HTML:
 livewall play sample/orbit.html --backend wayland --trust-web --experimental-web-layer
 ```
 
 - `livewall monitors` lists active XRandR outputs on X11 or compositor-reported Wayland outputs. `livewall play PATH --monitor DP-1` picks a named video output; omit it to cover the X11 root area or use mpvpaper's all-outputs mode.
-- `livewall preview PATH` plays a video in an ordinary window. This is the fallback if your Wayland compositor lacks layer-shell or your desktop covers the background surface.
-- Video loops without audio by default. Use `--audio`, `--once` or `--fit contain` to change that. `--software` selects software output for X11 or a Wayland preview, not mpvpaper wallpaper. `--managed` is experimental and X11-only.
+- `livewall preview PATH` opens an ordinary window and does not change the desktop. It supports video and local HTML with `--trust-web` when WebKitGTK is available. Use it if your desktop cannot place a LiveWall wallpaper.
+- Video loops without audio by default. Use `--audio`, `--volume 0..100`, `--speed-percent 25..400`, `--once` or `--fit contain` to change playback. `--software` selects software output for X11 or a Wayland preview, not mpvpaper wallpaper. `--managed` is experimental and X11-only.
 - The command stays in the foreground. **Ctrl-C** or **SIGTERM** stops the renderer LiveWall started. No global kill commands; the desktop's own wallpaper settings are not rewritten.
 - `--json` reports the backend, renderer PID and readiness. On Wayland, an owned mpvpaper process can be reported as `running` without a frame-presented claim. A playback signal is also not proof that a desktop component hasn't covered the surface.
 - `--backend auto|x11|wayland` is explicit. `--display` is for X11; native Wayland uses its session socket. LiveWall will not route a Wayland desktop to Xwayland. A separately reconnectable Wayland socket must be available when launching a separate renderer.

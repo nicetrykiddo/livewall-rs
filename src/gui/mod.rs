@@ -1,5 +1,3 @@
-//! Keep the library selection separate from preview and desktop playback.
-//! A failed replacement must never stop the wallpaper already on-screen.
 mod gtk;
 mod playback;
 mod typeface;
@@ -466,8 +464,6 @@ mod search_tests {
     }
 }
 
-// Add a selected project as one item, or browse one level of a collection.
-// Don't recurse into arbitrary trees or follow subdirectory symlinks.
 fn folder_sources(path: &Path) -> Vec<PathBuf> {
     if path.join("project.json").is_file() {
         return vec![path.to_path_buf()];

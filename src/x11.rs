@@ -1,4 +1,3 @@
-//! Compact Xlib / XShape bridge. Load stable shared library SONAMEs at runtime.
 use libloading::Library;
 use serde_json::{json, Value};
 use std::{
@@ -123,7 +122,6 @@ macro_rules! api {
         struct $name {_handle:Library,$($field:$signature),+}
         impl $name {
             fn load(soname:&str)->Result<Self> {
-                // Keep the loader handle alive for the life of every pointer.
                 let handle=unsafe{Library::new(soname)}.map_err(|e|format!("Cannot load {soname}: {e}"))?;
                 $(let $field=unsafe{*handle.get::<$signature>(concat!($symbol,"\0").as_bytes())
                     .map_err(|e|format!("Cannot resolve {} in {soname}: {e}",$symbol))?};)+
@@ -196,9 +194,7 @@ impl Desktop {
         }
         Ok(session)
     }
-    /// Local EGL/DRI video outputs can claim readiness yet paint a black
-    /// window on virtual/remote X servers. Without DRI3 prefer the ordinary
-    /// X11 image output. DRI3 presence alone does not certify hardware.
+
     pub fn advertises_dri3(&self) -> bool {
         let (mut opcode, mut event, mut error) = (0, 0, 0);
         unsafe {
@@ -269,7 +265,6 @@ impl Desktop {
         }
     }
     fn words(&self, name: &'static [u8], tag: &'static [u8], value: &[c_ulong]) {
-        // XChangeProperty's format-32 input uses native longs, including LP64.
         unsafe {
             (self.x.property)(
                 self.d,
@@ -296,7 +291,7 @@ impl Desktop {
             };
             unsafe {
                 (self.x.attrs)(self.d, self.win, 1 << 9, &mut attr);
-            } // CWOverrideRedirect
+            }
         }
         unsafe {
             (self.x.name)(self.d, self.win, b"livewall\0".as_ptr().cast());
@@ -326,7 +321,7 @@ impl Desktop {
         );
         self.words(b"WM_HINTS\0", b"WM_HINTS\0", &[1, 0, 1, 0, 0, 0, 0, 0, 0]);
         unsafe {
-            (self.shape.cut)(self.d, self.win, 2, 0, 0, null(), 0, 0, 0); // empty ShapeInput, ShapeSet
+            (self.shape.cut)(self.d, self.win, 2, 0, 0, null(), 0, 0, 0);
             (self.x.map)(self.d, self.win);
             if !managed {
                 (self.x.lower)(self.d, self.win);

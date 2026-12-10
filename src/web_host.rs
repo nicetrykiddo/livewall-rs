@@ -1,4 +1,3 @@
-//! Parent-side lifecycle for the trusted local GTK/WebKit renderer.
 use crate::{
     media::Media,
     runtime::{self, ChildOwner, Options},

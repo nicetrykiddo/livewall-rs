@@ -1,12 +1,9 @@
-/* Scoped to LiveWall's window; native choosers and dialogs keep their theme. */
 .livewall-window,
 .livewall-window viewport {
   background-color: #18161c;
   color: #eee8ee;
 }
 
-/* Only opt in after Pango resolves the verified app-private files.
-   Leave sizes relative and allow system glyphs for uncovered writing systems. */
 .livewall-window.bundled-type {
   font-family: "LiveWall UI", sans-serif;
   font-weight: 500;
@@ -182,8 +179,6 @@
   outline: 1px dashed #d2b6d1;
 }
 
-/* Native labels and controls, with a quiet local accent. System font size
-   and user CSS still determine the scale rather than a fixed pixel body. */
 .livewall-window .preferences > title {
   font-weight: 600;
 }

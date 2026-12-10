@@ -1,5 +1,3 @@
-//! A GUI owns precisely the backend children it starts. Never inspect unrelated
-//! processes, change desktop settings, or shell-expand a user-selected path.
 use crate::{library::Preferences, media::Kind, runtime::ChildOwner};
 use serde_json::Value;
 use std::{
@@ -35,9 +33,7 @@ pub struct Playback {
     pub software: bool,
     pub preferences: Preferences,
 }
-/// Preview is a normal window, not an assigned monitor. Native Wayland
-/// wallpaper likewise has no software switch, and experimental HTML does
-/// not offer per-output targeting. Other saved settings remain intact.
+
 fn playback_arguments(
     item: &Item,
     preview: bool,
@@ -53,7 +49,6 @@ fn playback_arguments(
         .map(std::ffi::OsString::from)
         .collect::<Vec<_>>();
     if item.kind == Kind::Web {
-        // GUI supplies this only after its separate, in-memory consent gate.
         args.push("--trust-web".into());
         if wayland && !preview {
             args.push("--experimental-web-layer".into());
@@ -118,7 +113,6 @@ impl Playback {
             .ok_or("Could not read the player’s messages.")?;
         let (sx, notice) = mpsc::channel();
         thread::spawn(move || {
-            // Only the LiveWall parent writes JSON to stdout; its renderer is private.
             for line in BufReader::new(out).lines().map_while(Result::ok) {
                 if let Ok(v) = serde_json::from_str::<Value>(&line) {
                     let state = match v["state"].as_str() {

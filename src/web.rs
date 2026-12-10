@@ -1,4 +1,3 @@
-//! WebKitGTK-backed renderer with X11 embedding and opt-in Wayland placement.
 #[path = "web_wayland.rs"]
 mod wayland;
 use libloading::Library;
@@ -32,15 +31,12 @@ macro_rules! bindings {
 
         impl Api {
             fn load() -> Result<Self, String> {
-                // GTK, GDK, GIO and libsoup are transitive ELF dependencies.
                 let library = unsafe { Library::new("libwebkit2gtk-4.1.so.0") }.map_err(|err|
                     format!("the web renderer requires WebKitGTK 4.1 with GTK 3: {err}"))?;
                 Ok(unsafe {
                     Self {
                         $($name: *library.get(concat!(stringify!($name), "\0").as_bytes())
                             .map_err(|err| format!("WebKitGTK runtime symbol {}: {err}", stringify!($name)))?,)*
-                        // GLib keeps registered GTK/WebKit GTypes and method pointers for
-                        // the process lifetime. Never dlclose this in the renderer child.
                         _library: ManuallyDrop::new(library),
                     }
                 })
@@ -120,8 +116,6 @@ struct Renderer {
     preview_status: Option<String>,
 }
 
-/// A custom origin exposes only regular files under the directory containing
-/// the entry point. No TCP server, default browser session or file:// access.
 pub fn run(entry: &Path, parent: u64, width: u32, height: u32) -> Result<(), String> {
     let parent = c_ulong::try_from(parent)
         .ok()
@@ -142,15 +136,11 @@ pub fn run(entry: &Path, parent: u64, width: u32, height: u32) -> Result<(), Str
     )
 }
 
-/// Experimental: place a trusted local WebKit view on the compositor's
-/// background layer. The default remains the independent X11 embedding path.
 pub fn run_wayland(entry: &Path, output: Option<&str>) -> Result<(), String> {
     wayland::check_output(output)?;
     run_at(entry, Placement::Wayland)
 }
 
-/// A normal application window. Preview does not create a desktop layer,
-/// consume an output, or relax the renderer's existing file/network policies.
 pub fn preview(entry: &Path, session: crate::session::Session, json: bool) -> Result<(), String> {
     let wayland = match session {
         crate::session::Session::X11(name) => {
@@ -217,7 +207,6 @@ fn run_at(entry: &Path, placement: Placement) -> Result<(), String> {
             _ => None,
         },
     };
-    // GTK's API and these callbacks are confined to the child process main thread.
     unsafe { render(&state, &uri, placement) }?;
     let failure = state.failure.into_inner();
     failure.map_or(Ok(()), Err)
@@ -342,7 +331,6 @@ unsafe fn render(state: &Renderer, uri: &CStr, placement: Placement) -> Result<(
         (api.webkit_web_view_load_uri)(view, uri.as_ptr());
         (api.gtk_main)();
     }
-    // A GTK destroy signal may have disposed the window before gtk_main returned.
     if !state.window_destroyed.get() {
         (api.gtk_widget_destroy)(window);
     }
@@ -370,7 +358,6 @@ unsafe fn place_x11(api: &Api, window: Object, parent: c_ulong) -> Result<(), St
             b"XReparentWindow\0",
         )
         .map_err(|err| format!("X11 WebKitGTK runtime symbol XReparentWindow: {err}"))?;
-    // Embed before mapping so the window manager never sees a normal toplevel.
     (api.gtk_widget_realize)(window);
     let display = (api.gtk_widget_get_display)(window);
     let xdisplay = gdk_x11_display_get_xdisplay(display);
@@ -395,7 +382,6 @@ unsafe extern "C" fn decide_policy(
 ) -> c_int {
     let api = &(*data.cast::<Renderer>()).api;
     let allow = match kind {
-        // WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION.
         0 => {
             let action = (api.webkit_navigation_policy_decision_get_navigation_action)(decision);
             let request = (api.webkit_navigation_action_get_request)(action);
@@ -405,7 +391,6 @@ unsafe extern "C" fn decide_policy(
                     .to_bytes()
                     .starts_with(ORIGIN.as_bytes())
         }
-        // WEBKIT_POLICY_DECISION_TYPE_RESPONSE. The URL was already checked.
         2 => return 0,
         _ => false,
     };
@@ -438,8 +423,6 @@ unsafe extern "C" fn web_terminated(_view: Object, reason: c_int, data: Object) 
 }
 
 unsafe extern "C" fn load_changed(_view: Object, phase: c_int, data: Object) {
-    // WEBKIT_LOAD_FINISHED follows WEBKIT_LOAD_FAILED on failed navigation,
-    // which must never be reported as ready.
     let state = &*data.cast::<Renderer>();
     if phase == 3 && state.failure.borrow().is_none() && !state.ready.replace(true) {
         let mut out = io::stdout().lock();
@@ -496,7 +479,6 @@ unsafe extern "C" fn scheme_request(request: Object, data: Object) {
             Some((file, size, mime))
         });
     let Some((file, size, mime)) = asset else {
-        // G_IO_ERROR_NOT_FOUND. Do not expose the desktop filesystem in errors.
         let error = (api.g_error_new_literal)(
             (api.g_io_error_quark)(),
             1,
@@ -512,13 +494,11 @@ unsafe extern "C" fn scheme_request(request: Object, data: Object) {
     (api.g_object_unref)(stream);
     (api.webkit_uri_scheme_response_set_status)(response, 200, ptr::null());
     (api.webkit_uri_scheme_response_set_content_type)(response, c(mime));
-    let headers = (api.soup_message_headers_new)(1); // SOUP_MESSAGE_HEADERS_RESPONSE.
-                                                     // WebKit uses both response MIME type and HTTP Content-Type for script/css checks.
+    let headers = (api.soup_message_headers_new)(1);
     (api.soup_message_headers_append)(headers, c(b"Content-Type\0"), c(mime));
     (api.soup_message_headers_append)(headers, c(b"Content-Security-Policy\0"), c(POLICY));
     (api.soup_message_headers_append)(headers, c(b"X-Content-Type-Options\0"), c(b"nosniff\0"));
     (api.soup_message_headers_append)(headers, c(b"Referrer-Policy\0"), c(b"no-referrer\0"));
-    // set_http_headers takes ownership of headers.
     (api.webkit_uri_scheme_response_set_http_headers)(response, headers);
     (api.webkit_uri_scheme_request_finish_with_response)(request, response);
     (api.g_object_unref)(response);
@@ -606,7 +586,6 @@ fn encode_component(bytes: &[u8]) -> String {
 }
 
 fn open_relative(root: &File, parts: &[Vec<u8>]) -> io::Result<File> {
-    // Pin each directory by FD; no symlink races or opening FIFOs by accident.
     let mut directory = root.try_clone()?;
     let (last, parents) = parts.split_last().ok_or(io::ErrorKind::InvalidInput)?;
     for part in parents {
@@ -621,8 +600,6 @@ fn open_relative(root: &File, parts: &[Vec<u8>]) -> io::Result<File> {
 }
 
 fn open_component(directory: &File, part: &[u8], flags: c_int) -> io::Result<File> {
-    // The handler decoded each component individually. Never pass absolute paths,
-    // embedded separators, or parent components to openat.
     if part.is_empty()
         || part == b"."
         || part == b".."

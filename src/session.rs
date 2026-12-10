@@ -1,4 +1,3 @@
-//! Backend choice is derived from session evidence, never desktop branding.
 use crate::{wayland, x11};
 use serde_json::{json, Value};
 use std::{env, fs, os::unix::fs::PermissionsExt, path::Path};
@@ -80,7 +79,6 @@ pub fn executable(name: &str) -> bool {
     })
 }
 fn library(name: &str) -> bool {
-    // Presence is not proof of a working graphics stack.
     unsafe { libloading::Library::new(name) }.is_ok()
 }
 pub fn inspect_session(session: Session) -> Value {

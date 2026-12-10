@@ -87,8 +87,6 @@ class Asterline:
         xv = (self.x - WIDTH * .54) / (WIDTH * .66)
         yv = (self.y - HEIGHT * .49) / (HEIGHT * .77)
         self.vignette = np.clip(1.03 - .36 * (xv ** 2 + yv ** 2), .39, 1)
-        # Reflection from the descending light column. Darker undertones keep
-        # the watermark area readable without adding any actual label.
         self.band = np.sin(self.w_y * .42 - np.sqrt(self.w_y + 11) * 11.7)
 
     @staticmethod
@@ -98,7 +96,6 @@ class Asterline:
     def frame(self, index):
         phase = (index % FRAMES) * TAU / FRAMES
         a = self.azimuth
-        # Everything varies with integer multiples of phase; t=8 returns t=0.
         apparent = .28 + .55 * (.5 + .5 * np.cos(a - .48 + .32 * np.sin(phase))) ** 1.1
         facets = .82 + .18 * np.sin(a * 11.0 + .85 * np.sin(phase * 2 - a))
         spark = np.maximum(0, np.cos(a - phase + .7)) ** 48

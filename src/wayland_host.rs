@@ -1,4 +1,3 @@
-//! Own a native Wayland renderer without owning or reconfiguring the desktop.
 use crate::{
     media::Media,
     runtime::{self, ChildOwner, Options, PrivateDir},
@@ -24,7 +23,6 @@ type Result<T> = std::result::Result<T, String>;
 const WEB_READY: &str = "LIVEWALL-WEB-READY";
 
 fn mount_wayland(cmd: &mut Command) -> Result<()> {
-    // A read-only probe and renderer must never share an inherited Wayland fd.
     cmd.env("WAYLAND_DISPLAY", wayland::socket_path()?)
         .env_remove("WAYLAND_SOCKET");
     Ok(())
@@ -63,8 +61,6 @@ fn video_target<'a>(options: &'a Options, caps: &wayland::Capabilities) -> Resul
 }
 
 fn helper_arguments(target: &str, path: &Path) -> Vec<OsString> {
-    // No -o: mpvpaper uses a non-private temporary config to parse that flag.
-    // Never pass manifest values through options or shell interpolation.
     vec![
         OsString::from("--"),
         OsString::from(target),
@@ -110,8 +106,6 @@ fn player_config(opt: &Options, socket: &Path) -> String {
     if let Some(speed) = opt.speed_percent {
         settings.push_str(&format!("\nspeed={}", runtime::speed_multiplier(speed)));
     }
-    // 'socket' is an application-generated absolute pathname in a mode-0700
-    // directory; no content from the media or its manifest is interpolated.
     format!("{}\ninput-ipc-server={}\n", settings, socket.display())
 }
 
@@ -195,7 +189,6 @@ pub fn video(media: &Media, opt: &Options) -> Result<()> {
             .env("XDG_STATE_HOME", dir.path());
         (c, "mpvpaper")
     };
-    // A stock Wayland preview does not create an X11 wallpaper host.
     cmd.env_remove("DISPLAY");
     runtime::install_signals();
     let (mut child, marked) = own_marked(cmd, "LIVEWALL-PLAYBACK-READY")?;
@@ -215,8 +208,6 @@ pub fn video(media: &Media, opt: &Options) -> Result<()> {
         if marked.load(Ordering::Relaxed) {
             break "mpv-playback-log";
         }
-        // A verified protocol and an owned live helper are a usable launch;
-        // neither proves frames were painted. Never label it "playing".
         if !opt.preview && start.elapsed() >= Duration::from_secs(2) {
             break "owned-layer-shell-helper";
         }

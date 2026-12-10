@@ -1,5 +1,3 @@
-//! Experimental Wayland placement for the web renderer. The compositor must
-//! actually offer the layer-shell global; a normal window is not a fallback.
 use super::{c, c_char, c_int, Api, Library, ManuallyDrop, Object};
 
 pub(super) fn check_output(output: Option<&str>) -> Result<(), String> {
@@ -26,7 +24,6 @@ pub(super) struct LayerShell {
 }
 
 impl LayerShell {
-    /// Run after GTK has connected to the selected Wayland display.
     pub(super) unsafe fn load(api: &Api) -> Result<Self, String> {
         let library = Library::new("libgtk-layer-shell.so.0").map_err(|err| {
             format!("experimental Wayland web playback needs GTK3 gtk-layer-shell: {err}")
@@ -55,22 +52,19 @@ impl LayerShell {
             input_shape: symbol(&api._library, "gdk_window_input_shape_combine_region")?,
             region_create: symbol(&api._library, "cairo_region_create")?,
             region_destroy: symbol(&api._library, "cairo_region_destroy")?,
-            // Gtk retains process-global callbacks into libgtk-layer-shell.
             _library: ManuallyDrop::new(library),
         })
     }
 
     pub(super) unsafe fn place(&self, api: &Api, window: Object) -> Result<(), String> {
-        // Set the role before Gtk realizes the window; never map an xdg toplevel.
-        // Values are GtkLayerShellLayer/Edge/KeyboardMode from gtk-layer-shell.h.
         (self.init)(window);
         (self.namespace)(window, c(b"livewall\0"));
-        (self.layer)(window, 0); // BACKGROUND
+        (self.layer)(window, 0);
         for edge in 0..=3 {
             (self.anchor)(window, edge, 1);
         }
-        (self.zone)(window, -1); // Fill the output, including any panel-reserved area.
-        (self.keyboard_mode)(window, 0); // NONE
+        (self.zone)(window, -1);
+        (self.keyboard_mode)(window, 0);
 
         (api.gtk_widget_realize)(window);
         let surface = (api.gtk_widget_get_window)(window);
@@ -79,8 +73,6 @@ impl LayerShell {
         }
 
         let region = (self.region_create)();
-        // GTK forwards the empty input shape to wl_surface.set_input_region.
-        // This lets the desktop receive pointer events through the wallpaper.
         (self.input_shape)(surface, region, 0, 0);
         (self.region_destroy)(region);
         Ok(())

@@ -1,4 +1,3 @@
-//! Bounded read-only capability probe of the compositor we actually connect to.
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -52,7 +51,6 @@ impl Capabilities {
                         .map_or(version, |v| v.max(version)),
                 );
             } else if interface == "wl_compositor" {
-                // The helper binds every matching global, not just the highest version.
                 result.compositor_version = Some(
                     result
                         .compositor_version
@@ -63,8 +61,6 @@ impl Capabilities {
         result
     }
 
-    // mpvpaper 1.9 binds every matching global before monitor selection:
-    // https://github.com/GhostNaN/mpvpaper/blob/1.9/src/main.c#L953-L968
     pub fn mpvpaper_protocol(&self) -> Result<()> {
         if self.layer_shell_version.is_none() {
             return Err("This compositor does not advertise zwlr_layer_shell_v1.".into());
@@ -133,8 +129,6 @@ impl Dispatch<wl_output::WlOutput, u32> for Capabilities {
 }
 
 pub fn socket_path() -> Result<PathBuf> {
-    // Don't consume the inherited WAYLAND_SOCKET fd during a probe. The
-    // separate renderer needs to establish its own compositor connection.
     let display = env::var_os("WAYLAND_DISPLAY").filter(|s| !s.is_empty());
     if display.is_none() && env::var_os("WAYLAND_SOCKET").is_some() {
         return Err("Set WAYLAND_DISPLAY to a reconnectable compositor socket; an inherited socket FD alone cannot start a separate renderer.".into());
@@ -200,8 +194,6 @@ fn registry_socket(socket: UnixStream) -> Result<Capabilities> {
 }
 
 pub fn probe() -> Result<Capabilities> {
-    // Round trips use an event queue and never alter the desktop. A broken
-    // compositor cannot make doctor/play hang indefinitely at discovery.
     let (tx, rx) = mpsc::sync_channel(1);
     thread::Builder::new()
         .name("livewall-wayland-probe".into())

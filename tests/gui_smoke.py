@@ -23,8 +23,6 @@ def target(title, minimum_width=2):
         raw, re.M,
     ):
         if int(width) >= minimum_width:
-            # The X window exists before GTK shows it. Trying to focus that
-            # unmapped window with XTest fails with BadMatch on Xvfb.
             window = run("xwininfo", "-id", wid, ok=False)
             if window.returncode == 0 and "Map State: IsViewable" in window.stdout:
                 return int(wid, 16)
@@ -68,10 +66,9 @@ def select_file(keys, main, file):
     keys.press(main, "Alt_L", "c")
     caption = "Choose a wallpaper file"
     picker = wait(caption, lambda: target(caption))
-    time.sleep(0.55)  # Wait for the native dialog and focused widgets to map.
+    time.sleep(0.55)
     keys.press(picker, "Control_L", "l")
     time.sleep(0.35)
-    # Typing a real native pathname through the chooser also verifies spaces.
     symbols = {"/": "slash", "-": "minus", ".": "period", " ": "space"}
     for character in str(file):
         if character == "_":
@@ -105,7 +102,6 @@ def main():
     assert not target("LiveWall"), "use a fresh disposable X11 desktop"
     width, height = map(int, re.search(r"dimensions:\s+(\d+)x(\d+)", run("xdpyinfo").stdout).groups())
     assert width >= 1024 and height >= 750, "use Xvfb with 1280x920 or similar"
-    # Explicit /tmp ensures a keyboard-safe test path regardless of unusual TMPDIR names.
     with tempfile.TemporaryDirectory(prefix="livewall-gui-test-", dir="/tmp") as tmp:
         work = Path(tmp)
         for name in ("home", "run", "config", "cache", "data"):
@@ -128,8 +124,6 @@ def main():
                 assert not target("livewall", minimum_width=500), "preview changed wallpaper"
                 def configured_preview():
                     geometry = rectangle(preview)
-                    # mpv initially maps a placeholder and moves/resizes the
-                    # window after decoding the 384×216 fixture's first frame.
                     return geometry if geometry[2:] == (384, 216) else None
 
                 x, y, w, h = wait("preview at decoded video geometry", configured_preview)
@@ -140,7 +134,6 @@ def main():
                 keys.press(main, "Alt_L", "a")
                 wallpaper = wait("native X11 wallpaper", lambda: target("livewall", minimum_width=500))
                 assert rectangle(wallpaper) == (0, 0, width, height)
-                # Region outside the GUI; require changes between painted frames.
                 changed = pixels_move(200, height, 0, 0, required_changes=2)
                 if args.screenshot:
                     screenshot_root(width, height, args.screenshot.resolve())

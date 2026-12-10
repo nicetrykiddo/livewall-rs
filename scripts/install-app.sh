@@ -1,5 +1,4 @@
 #!/bin/sh
-# Install the locally built, native LiveWall GUI into the current user's app menu.
 set -eu
 
 die() {
@@ -25,8 +24,6 @@ case "$data" in
     /*) ;;
     *) die 'XDG_DATA_HOME must be an absolute path.' ;;
 esac
-# The Desktop Entry specification excludes "=" from executable names.
-# Avoid field-code expansion and reject control bytes before writing a launcher.
 case "$data" in
     *'='*|*'%'*) die 'Use an XDG_DATA_HOME path without = or % for the app launcher.' ;;
 esac
@@ -67,8 +64,6 @@ temp=$(mktemp "$application_dir/.livewall-XXXXXXXX.desktop")
 trap 'rm -f -- "$temp"' EXIT
 trap 'exit 1' HUP INT TERM
 
-# Desktop Entry string escapes are processed before the argument quotes.
-# Escape reserved characters for both passes; do not invoke a shell from Exec.
 exec_arg=$(printf '%s' "$binary" | sed 's/[\\"\`$]/\\&/g; s/\\/\\\\/g')
 try_exec=$(printf '%s' "$binary" | sed 's/\\/\\\\/g')
 while IFS= read -r line; do

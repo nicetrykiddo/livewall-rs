@@ -41,7 +41,6 @@ def mapped(window):
 
 
 def fresh_fixture(path):
-    # Original synthetic video; no commercial wallpaper or Steam data.
     run("ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
         "-i", "testsrc2=size=384x216:rate=15", "-t", "1.6", "-c:v", "ffv1", str(path))
 
@@ -54,9 +53,6 @@ def capture(w, h, x=0, y=0):
 
 
 def pixels_move(w, h, x=0, y=0, required_changes=1):
-    # READY means a local source loaded and a window exists. On a cold
-    # WebKit start, X11 can still show a black stale compositor frame.
-    # Count only transitions between two independently painted frames.
     end = time.monotonic() + 8
     previous = None
     changes = []
@@ -132,7 +128,7 @@ class InputProbe:
 
     def verifies(self, wallpaper, foreground, width, height):
         count, order = ct.c_int(), ct.c_int()
-        values = self.shape(self.d, wallpaper, 2, ct.byref(count), ct.byref(order))   # ShapeInput
+        values = self.shape(self.d, wallpaper, 2, ct.byref(count), ct.byref(order))
         if values: self.free(values)
         assert count.value == 0, f"wallpaper intercepts input: {count.value} input rectangles"
         focus, revert = ct.c_ulong(), ct.c_int()
@@ -243,8 +239,6 @@ def video_suite(binary, work, fixture, sample, monitor, screenshot):
                 assert "_NET_WM_WINDOW_TYPE_DESKTOP" in props and "_NET_WM_STATE_BELOW" in props, props
                 probe.verifies(win,front,w,h)
                 if index == 1:
-                    # Explicitly acquire both frames after the 1.6-second
-                    # source has ended once; default looping must really run.
                     time.sleep(1.95)
                     assert p.poll() is None, "video did not loop past the end"
                 changed = pixels_move(w-150,h-110,145,105)
@@ -261,7 +255,7 @@ def video_suite(binary, work, fixture, sample, monitor, screenshot):
         with player(binary, "play", fixture, work, "renderer-failure", "--software") as (p,info):
             child=info["player_pid"]
             assert child>1 and child!=p.pid
-            os.kill(child,signal.SIGKILL)  # only this test's own mpv child
+            os.kill(child,signal.SIGKILL)
             assert p.wait(6)!=0, "an abruptly killed renderer was reported as success"
             runtime_gone(p,info)
             print("PASS forced renderer failure reports error and releases wallpaper/resources",flush=True)
@@ -311,7 +305,6 @@ def main():
         ap.error("--only-web requires --web")
     ENV.update(DISPLAY=args.display,XAUTHORITY=str(args.xauthority.resolve()),XDG_SESSION_TYPE="x11")
     ENV.pop("WAYLAND_DISPLAY",None)
-    # Xlib is loaded into this process too; it must see the same auth file.
     os.environ.update(DISPLAY=ENV["DISPLAY"],XAUTHORITY=ENV["XAUTHORITY"])
     binary=args.binary.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="livewall-smoke-") as d:

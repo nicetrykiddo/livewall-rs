@@ -1,5 +1,3 @@
-//! Small GTK 3 runtime boundary. GTK is initialized only for the graphical command.
-//! All widget calls and signal callbacks stay on the GTK main thread.
 use super::typeface::Typeface;
 use crate::library::{Fit, Preferences};
 use libloading::Library;
@@ -26,7 +24,6 @@ macro_rules! bindings {
     ($(fn $name:ident($($arg:ty),* $(; $v:tt)? ) $(-> $ret:ty)?;)*) => {
         struct Api {
             $($name: unsafe extern "C" fn($($arg),* $(, $v)? ) $(-> $ret)?,)*
-            // GTK registers process-lifetime GTypes. Don't dlclose it before exit.
             _lib: ManuallyDrop<Library>,
         }
         impl Api {
@@ -204,8 +201,6 @@ fn c(s: &str) -> CString {
     CString::new(s.replace('\0', "�")).unwrap()
 }
 
-// User-selected high-contrast themes take precedence over our palette. All
-// widgets remain normal GTK controls with their keyboard and screen-reader roles.
 unsafe fn appearance(api: &Api) -> bool {
     let settings = (api.gtk_settings_get_default)();
     let mut theme: *mut c_char = ptr::null_mut();
@@ -228,8 +223,6 @@ unsafe fn appearance(api: &Api) -> bool {
     if high_contrast {
         return false;
     }
-    // Affect only LiveWall's process. Platform-owned file chooser portals can
-    // still follow the desktop theme.
     (api.g_object_set)(
         settings,
         c("gtk-application-prefer-dark-theme").as_ptr(),
@@ -246,7 +239,6 @@ unsafe fn appearance(api: &Api) -> bool {
         &mut error,
     ) != 0
     {
-        // GTK_STYLE_PROVIDER_PRIORITY_APPLICATION; user CSS remains higher.
         (api.gtk_style_context_add_provider_for_screen)(
             (api.gdk_screen_get_default)(),
             provider,
@@ -303,7 +295,7 @@ unsafe extern "C" fn row_activated(_: Obj, row: Obj, _: Obj) {
 }
 unsafe extern "C" fn closing(_: Obj, _: Obj, _: Obj) -> I {
     EVENTS.with(|q| q.borrow_mut().push_back(Action::Quit));
-    1 // defer destruction so the user can keep an active wallpaper
+    1
 }
 unsafe extern "C" fn tick(_: Obj) -> I {
     1
@@ -509,9 +501,6 @@ impl Ui {
         }
     }
     pub fn activated_row(&self) -> Option<usize> {
-        // The focused row and selected row may differ in keyboard navigation.
-        // Only resolve the exact object GTK said was activated, and ignore it
-        // if a search rebuild removed that object before we processed the event.
         let target = ACTIVATED_ROW.with(|target| target.replace(ptr::null_mut()));
         self.rows
             .borrow()
@@ -644,7 +633,6 @@ impl Ui {
             (api.gtk_file_chooser_set_local_only)(d, 1);
             if !folder {
                 (api.gtk_file_chooser_set_select_multiple)(d, 1);
-                // Glob alternatives preserve uppercase extensions in the chooser.
                 for (name, patterns) in [
                     (
                         "Wallpapers (video, HTML or project)",
@@ -703,7 +691,6 @@ impl Ui {
     }
     pub fn confirm(&self, text: &str, cancel: &str, action: &str) -> bool {
         unsafe {
-            // The format is a literal: titles and filenames may contain '%'.
             let d = (self.api.gtk_message_dialog_new)(
                 self.window,
                 3,

@@ -22,7 +22,6 @@ extern "C" fn stop(_: libc::c_int) {
 }
 pub(crate) fn install_signals() {
     STOP.store(false, Ordering::Relaxed);
-    // Only a lock-free atomic is written from a signal handler.
     unsafe {
         libc::signal(libc::SIGINT, stop as *const () as libc::sighandler_t);
         libc::signal(libc::SIGTERM, stop as *const () as libc::sighandler_t);
@@ -36,7 +35,6 @@ pub(crate) fn stopping() -> bool {
 pub struct PrivateDir(PathBuf);
 impl PrivateDir {
     pub fn new() -> Result<Self> {
-        // mpv IPC is unauthenticated; protect it with an atomic mode-0700 mkdir.
         let clock = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -78,7 +76,6 @@ pub struct Options {
     pub trust_web: bool,
     pub monitor: Option<String>,
 }
-// Render an integer setting as a locale-independent mpv multiplier.
 pub fn speed_multiplier(percent: u16) -> String {
     format!("{}.{:02}", percent / 100, percent % 100)
 }
@@ -140,7 +137,6 @@ pub fn player_args(m: &Media, opt: &Options, window: Option<u64>, ipc: &Path) ->
     } else {
         args.push("--title=Livewall preview".into());
     }
-    // One argument: never shell-expand a user-selected path.
     args.push("--".into());
     args.push(m.file.as_os_str().into());
     args
@@ -151,7 +147,6 @@ impl ChildOwner {
     pub(crate) fn launch(mut cmd: Command) -> Result<Self> {
         let parent = std::process::id() as libc::pid_t;
         unsafe {
-            // These Linux syscalls run before exec, not arbitrary Rust/GTK code.
             cmd.pre_exec(move || {
                 if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM, 0, 0, 0) != 0 {
                     return Err(std::io::Error::last_os_error());
@@ -310,7 +305,6 @@ pub fn run(media: &Media, options: &Options, display: String) -> Result<()> {
         }
         thread::sleep(Duration::from_millis(50));
     }
-    // Drop order stops/reaps mpv before destroying its X11 parent.
 }
 
 #[cfg(test)]

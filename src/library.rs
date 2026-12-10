@@ -1,4 +1,3 @@
-//! Local wallpaper index. It never copies/deletes user assets or persists web trust.
 use crate::media::{self, Kind, Media};
 use serde_json::{json, Value};
 use std::{
@@ -45,7 +44,7 @@ pub struct Preferences {
     pub fit: Fit,
     pub audio: bool,
     pub volume: u8,
-    pub speed: u16, // Percentage, from 25 to 400.
+    pub speed: u16,
     pub loop_video: bool,
     pub monitor: Option<String>,
     pub software: bool,
@@ -143,7 +142,7 @@ impl Entry {
 
 pub struct Library {
     path: Option<PathBuf>,
-    /// Revision of the file we loaded. Detect concurrent edits instead of silently losing data.
+
     revision: Option<Vec<u8>>,
     selected: EntryId,
     next_id: EntryId,
@@ -164,7 +163,6 @@ fn config_path() -> Result<PathBuf> {
 }
 
 fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
-    // Never follow an unexpected symlink or block on a FIFO.
     let input = match OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -221,8 +219,6 @@ fn decode_path(value: &Value) -> Option<PathBuf> {
 }
 
 fn clean_title(text: &str) -> Option<String> {
-    // Titles only label entries; control characters must not alter prompts
-    // or disguise a suffix in GTK. Do not interpret text as markup.
     let clean: String = text
         .chars()
         .filter(|c| {
@@ -345,8 +341,6 @@ impl Library {
     pub fn import(&mut self, path: &Path) -> Result<EntryId> {
         let media = media::resolve(path)?;
         let source = if media.manifest.is_some() {
-            // Folder and project.json are the same item. Save the project root,
-            // not the resolved media file, so manifests are validated on each open.
             let dir = if path.is_dir() {
                 path
             } else {
@@ -463,8 +457,6 @@ impl Library {
         atomic_replace(path, &bytes)
             .map_err(|err| format!("Cannot save the LiveWall library: {err}"))?;
         self.revision = Some(bytes);
-        // The file is already atomically committed. Best-effort directory sync
-        // protects rename durability on local filesystems that support it.
         if let Ok(dir) = File::open(dir) {
             let _ = dir.sync_all();
         }
@@ -472,7 +464,6 @@ impl Library {
     }
 }
 
-// Serialize save checked against the observed revision, not read/GUI lifetime.
 struct Lock {
     _file: File,
 }
@@ -604,7 +595,7 @@ mod tests {
                 & 0o777,
             0o700
         );
-        assert_eq!(fs::read_dir(file.parent().unwrap()).unwrap().count(), 2); // index + advisory lock
+        assert_eq!(fs::read_dir(file.parent().unwrap()).unwrap().count(), 2);
 
         let mut restored = Library::load_at(file.clone()).unwrap();
         assert_eq!(restored.selected(), id);

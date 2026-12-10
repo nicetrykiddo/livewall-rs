@@ -1,5 +1,3 @@
-//! GTK runs with app-only fonts; never install them in the user's Fontconfig
-//! directories or change their desktop font settings.
 use libloading::Library;
 use std::{
     ffi::{c_char, c_int, c_void, CStr, CString},
@@ -22,8 +20,6 @@ const SOURCES: [(&str, &[u8]); 2] = [
 ];
 
 pub struct Typeface {
-    // These descriptors stay open through GTK teardown. On ordinary exit or
-    // after a crash/kill, the kernel drops the anonymous files automatically.
     _files: [File; 2],
     usable: bool,
 }
@@ -52,8 +48,6 @@ impl Typeface {
 
 fn anonymous_font(name: &str, bytes: &[u8]) -> Option<File> {
     let name = CString::new(name).ok()?;
-    // Fontconfig requires a file path, but Linux can provide one without
-    // writing any shared or persistent cache. Children never inherit it.
     let fd =
         unsafe { libc::memfd_create(name.as_ptr(), libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING) };
     if fd < 0 {
@@ -109,15 +103,12 @@ unsafe fn register(paths: &[CString; 2]) -> Option<bool> {
     }
     let config = pango_fc_font_map_get_config(map);
     for path in paths {
-        // NULL means the map uses Fontconfig's current process configuration.
         if FcConfigAppFontAddFile(config, path.as_ptr().cast()) == 0 {
             return Some(false);
         }
     }
     pango_fc_font_map_config_changed(map);
 
-    // A usable registration must really resolve the exact app-private file at
-    // each weight; a silent fallback to a similarly named desktop face is not enough.
     let context = pango_font_map_create_context(map);
     if context.is_null() {
         return Some(false);

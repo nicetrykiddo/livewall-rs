@@ -5,11 +5,19 @@
   color: #eee8ee;
 }
 
-/* Let GTK inherit the desktop's UI font for controls. A single display
-   face on content headings gives hierarchy without changing body copy. */
-.livewall-window .selection,
-.livewall-window .library-title {
-  font-family: "Inter", "Adwaita Sans", "Cantarell", sans-serif;
+/* Only opt in after Pango resolves the verified app-private files.
+   Leave sizes relative and allow system glyphs for uncovered writing systems. */
+.livewall-window.bundled-type {
+  font-family: "LiveWall UI", sans-serif;
+  font-weight: 500;
+}
+
+.livewall-window.bundled-type .selection,
+.livewall-window.bundled-type .library-title,
+.livewall-window.bundled-type headerbar .title,
+.livewall-window.bundled-type .preferences > title,
+.livewall-window.bundled-type button.action.playback {
+  font-weight: 700;
 }
 
 .livewall-window.solid-csd decoration {

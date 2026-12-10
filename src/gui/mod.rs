@@ -2,6 +2,7 @@
 //! A failed replacement must never stop the wallpaper already on-screen.
 mod gtk;
 mod playback;
+mod typeface;
 use crate::{
     library::{EntryId, Library, Preferences, DEMO_ID},
     media::{self, Kind},

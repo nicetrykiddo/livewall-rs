@@ -1,5 +1,6 @@
 //! Small GTK 3 runtime boundary. GTK is initialized only for the graphical command.
 //! All widget calls and signal callbacks stay on the GTK main thread.
+use super::typeface::Typeface;
 use crate::library::{Fit, Preferences};
 use libloading::Library;
 use std::{
@@ -49,6 +50,8 @@ bindings! {
     fn gtk_css_provider_new()->Obj;
     fn gtk_css_provider_load_from_data(Obj,Str,isize,*mut Obj)->I;
     fn gtk_style_context_add_provider_for_screen(Obj,Obj,u32);
+    fn gtk_widget_get_style_context(Obj)->Obj;
+    fn gtk_style_context_add_class(Obj,Str);
     fn gtk_stack_set_visible_child_name(Obj,Str);
     fn g_free(Obj);
     fn g_slist_free(*mut GSList);
@@ -106,7 +109,7 @@ fn c(s: &str) -> CString {
 
 // User-selected high-contrast themes take precedence over our palette. All
 // widgets remain normal GTK controls with their keyboard and screen-reader roles.
-unsafe fn appearance(api: &Api) {
+unsafe fn appearance(api: &Api) -> bool {
     let settings = (api.gtk_settings_get_default)();
     let mut theme: *mut c_char = ptr::null_mut();
     (api.g_object_get)(
@@ -126,7 +129,7 @@ unsafe fn appearance(api: &Api) {
         (api.g_free)(theme.cast());
     }
     if high_contrast {
-        return;
+        return false;
     }
     // Affect only LiveWall's process. Platform-owned file chooser portals can
     // still follow the desktop theme.
@@ -157,6 +160,7 @@ unsafe fn appearance(api: &Api) {
         (api.g_error_free)(error);
     }
     (api.g_object_unref)(provider);
+    true
 }
 
 #[derive(Copy, Clone)]
@@ -213,6 +217,7 @@ pub struct Ui {
     window: Obj,
     timer: u32,
     rows: RefCell<Vec<(Obj, Obj)>>,
+    _typeface: Option<Typeface>,
 }
 impl Ui {
     pub fn new() -> Result<Self, String> {
@@ -221,7 +226,7 @@ impl Ui {
             if (api.gtk_init_check)(ptr::null_mut(), ptr::null_mut()) == 0 {
                 return Err("Open LiveWall from a graphical desktop session.".into());
             }
-            appearance(&api);
+            let typeface = appearance(&api).then(Typeface::load).flatten();
             let xml = include_str!("window.ui");
             let builder = (api.gtk_builder_new_from_string)(c(xml).as_ptr(), xml.len() as isize);
             if builder.is_null() {
@@ -229,12 +234,19 @@ impl Ui {
             }
             let window = (api.gtk_builder_get_object)(builder, c("window").as_ptr());
             (api.gtk_window_set_title)(window, c("LiveWall").as_ptr());
+            if typeface.as_ref().is_some_and(Typeface::usable) {
+                (api.gtk_style_context_add_class)(
+                    (api.gtk_widget_get_style_context)(window),
+                    c("bundled-type").as_ptr(),
+                );
+            }
             let ui = Self {
                 api,
                 builder,
                 window,
                 timer: 0,
                 rows: RefCell::default(),
+                _typeface: typeface,
             };
             for (id, action) in [
                 ("file", Action::File),

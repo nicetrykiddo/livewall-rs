@@ -19,6 +19,7 @@ const HELP: &str = "Livewall — independent local wallpaper player for Linux
 
 Usage:
   livewall gui
+  livewall --font-license
   livewall play PATH [--backend auto|x11|wayland] [--display DISPLAY] [--monitor OUTPUT]
                      [--software] [--experimental-web-layer]
                      [--fit cover|contain] [--managed] [--audio] [--once] [--json] [--trust-web]
@@ -291,6 +292,10 @@ fn cli() -> Result<()> {
         }
         Some("-h" | "--help" | "help") => {
             print!("{HELP}");
+            Ok(())
+        }
+        Some("--font-license") if args.next().is_none() => {
+            print!("{}", include_str!("gui/fonts/OFL-Manrope.txt"));
             Ok(())
         }
         Some("-V" | "--version") => {

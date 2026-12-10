@@ -51,7 +51,7 @@
                 <child>
                   <object class="GtkStack" id="artwork">
                     <property name="transition-type">crossfade</property><property name="transition-duration">160</property>
-                    <child><object class="GtkImage" id="cover"><property name="halign">center</property></object><packing><property name="name">demo</property></packing></child>
+                    <child><object class="GtkDrawingArea" id="cover"><property name="height-request">226</property></object><packing><property name="name">demo</property></packing></child>
                     <child><object class="GtkImage" id="local-icon"><property name="pixel-size">46</property><style><class name="local-icon"/></style></object><packing><property name="name">local</property></packing></child>
                   </object>
                 </child>

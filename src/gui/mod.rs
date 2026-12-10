@@ -70,8 +70,11 @@ impl App {
             .cloned()
             .unwrap_or_default()
     }
+    fn target_supported(&self) -> bool {
+        !self.wayland || self.kind() == Kind::Video
+    }
     fn target_available(&self) -> bool {
-        !self.outputs.is_empty() && (!self.wayland || self.kind() == Kind::Video)
+        self.target_supported() && (!self.outputs.is_empty() || self.prefs().monitor.is_some())
     }
     fn sync_preferences(&self, ui: &Ui) {
         ui.populate_settings(
@@ -91,7 +94,7 @@ impl App {
             self.visible.push(DEMO_ID);
         }
         for entry in self.library.entries() {
-            if matches(&entry.name) {
+            if matches_wallpaper(&query, &entry.name, &entry.source) {
                 names.push(entry.name.clone());
                 self.visible.push(entry.id);
             }
@@ -296,11 +299,7 @@ impl App {
         let prefs = if reset {
             Preferences::default()
         } else {
-            ui.read_settings(
-                &self.outputs,
-                self.kind() == Kind::Video,
-                self.target_available(),
-            )
+            ui.read_settings(self.kind() == Kind::Video, self.target_available())
         };
         match self.library.set_preferences(self.row(), prefs) {
             Ok(()) => {
@@ -333,6 +332,15 @@ impl App {
             }
         };
         let preferences = self.prefs();
+        if !preview && self.target_supported() {
+            if let Some(output) = preferences.monitor.as_ref() {
+                if !self.outputs.contains(output) {
+                    self.message =
+                        format!("{output} is disconnected. Choose another screen in Settings.");
+                    return;
+                }
+            }
+        }
         if !preview
             && self
                 .active
@@ -431,6 +439,33 @@ impl App {
     }
 }
 
+fn matches_wallpaper(query: &str, title: &str, source: &Path) -> bool {
+    title.to_lowercase().contains(query)
+        || source
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().to_lowercase().contains(query))
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+
+    #[test]
+    fn library_search_can_match_the_source_beyond_the_short_display_title() {
+        let name = "Wallpaper ".repeat(14) + "Winter 2026.mp4";
+        let path = PathBuf::from("/other-folder").join(&name);
+        let title: String = name.chars().take(100).collect();
+        assert!(matches_wallpaper("2026", &title, &path));
+        assert!(matches_wallpaper("winter", &title, &path));
+        assert!(matches_wallpaper(
+            "wallpaper",
+            "Wallpaper project",
+            Path::new("/projects/item")
+        ));
+        assert!(!matches_wallpaper("other-folder", &title, &path));
+    }
+}
+
 // Add a selected project as one item, or browse one level of a collection.
 // Don't recurse into arbitrary trees or follow subdirectory symlinks.
 fn folder_sources(path: &Path) -> Vec<PathBuf> {
@@ -508,7 +543,6 @@ pub fn run() -> Result<(), String> {
         active_entry: None,
         message,
     };
-    ui.monitors(&app.outputs);
     app.refresh_library(&ui);
     app.refresh(&ui);
     ui.show();

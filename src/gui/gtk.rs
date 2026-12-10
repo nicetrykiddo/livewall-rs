@@ -71,6 +71,7 @@ bindings! {
     fn gtk_combo_box_get_active(Obj)->I;
     fn gtk_combo_box_set_active(Obj,I);
     fn gtk_combo_box_text_append_text(Obj,Str);
+    fn gtk_combo_box_text_remove_all(Obj);
     fn gtk_toggle_button_get_active(Obj)->I;
     fn gtk_toggle_button_set_active(Obj,I);
     fn gtk_spin_button_get_value_as_int(Obj)->I;
@@ -88,7 +89,22 @@ bindings! {
     fn gtk_widget_destroy(Obj);
     fn gtk_label_set_text(Obj,Str);
     fn gtk_button_set_label(Obj,Str);
-    fn gtk_image_set_from_file(Obj,Str);
+    fn gtk_widget_queue_draw(Obj);
+    fn gtk_widget_get_allocated_width(Obj)->I;
+    fn gtk_widget_get_allocated_height(Obj)->I;
+    fn gdk_pixbuf_new_from_file(Str,*mut Obj)->Obj;
+    fn gdk_pixbuf_get_width(Obj)->I;
+    fn gdk_pixbuf_get_height(Obj)->I;
+    fn gdk_cairo_set_source_pixbuf(Obj,Obj,f64,f64);
+    fn cairo_save(Obj);
+    fn cairo_restore(Obj);
+    fn cairo_translate(Obj,f64,f64);
+    fn cairo_scale(Obj,f64,f64);
+    fn cairo_paint(Obj);
+    fn gdk_screen_get_primary_monitor(Obj)->I;
+    fn gdk_screen_get_monitor_workarea(Obj,I,*mut Geometry);
+    fn gtk_window_get_default_size(Obj,*mut I,*mut I);
+    fn gtk_window_set_default_size(Obj,I,I);
     fn gtk_image_set_from_icon_name(Obj,Str,I);
     fn gtk_file_chooser_native_new(Str,Obj,I,Str,Str)->Obj;
     fn gtk_native_dialog_set_modal(Obj,I);
@@ -103,6 +119,87 @@ bindings! {
     fn gtk_dialog_set_default_response(Obj,I);
     fn gtk_dialog_run(Obj)->I;
 }
+#[repr(C)]
+#[derive(Default)]
+struct Geometry {
+    x: I,
+    y: I,
+    width: I,
+    height: I,
+}
+
+struct CoverArt {
+    pixbuf: Cell<Obj>,
+    widget_width: unsafe extern "C" fn(Obj) -> I,
+    widget_height: unsafe extern "C" fn(Obj) -> I,
+    image_width: unsafe extern "C" fn(Obj) -> I,
+    image_height: unsafe extern "C" fn(Obj) -> I,
+    source: unsafe extern "C" fn(Obj, Obj, f64, f64),
+    save: unsafe extern "C" fn(Obj),
+    restore: unsafe extern "C" fn(Obj),
+    translate: unsafe extern "C" fn(Obj, f64, f64),
+    scale: unsafe extern "C" fn(Obj, f64, f64),
+    paint: unsafe extern "C" fn(Obj),
+}
+impl CoverArt {
+    fn new(api: &Api) -> Self {
+        Self {
+            pixbuf: Cell::new(ptr::null_mut()),
+            widget_width: api.gtk_widget_get_allocated_width,
+            widget_height: api.gtk_widget_get_allocated_height,
+            image_width: api.gdk_pixbuf_get_width,
+            image_height: api.gdk_pixbuf_get_height,
+            source: api.gdk_cairo_set_source_pixbuf,
+            save: api.cairo_save,
+            restore: api.cairo_restore,
+            translate: api.cairo_translate,
+            scale: api.cairo_scale,
+            paint: api.cairo_paint,
+        }
+    }
+}
+unsafe extern "C" fn draw_cover(widget: Obj, cr: Obj, data: Obj) -> I {
+    let art = &*data.cast::<CoverArt>();
+    let image = art.pixbuf.get();
+    if image.is_null() {
+        return 0;
+    }
+    let (w, h) = (
+        f64::from((art.widget_width)(widget)),
+        f64::from((art.widget_height)(widget)),
+    );
+    let (iw, ih) = (
+        f64::from((art.image_width)(image)),
+        f64::from((art.image_height)(image)),
+    );
+    let scale = (w / iw).min(h / ih).min(1.0);
+    (art.save)(cr);
+    (art.translate)(cr, (w - iw * scale) / 2.0, (h - ih * scale) / 2.0);
+    (art.scale)(cr, scale, scale);
+    (art.source)(cr, image, 0.0, 0.0);
+    (art.paint)(cr);
+    (art.restore)(cr);
+    0
+}
+unsafe fn clamp_initial_size(api: &Api, window: Obj) {
+    let screen = (api.gdk_screen_get_default)();
+    let mut bounds = Geometry::default();
+    (api.gdk_screen_get_monitor_workarea)(
+        screen,
+        (api.gdk_screen_get_primary_monitor)(screen).max(0),
+        &mut bounds,
+    );
+    if bounds.width > 40 && bounds.height > 70 {
+        let (mut width, mut height) = (0, 0);
+        (api.gtk_window_get_default_size)(window, &mut width, &mut height);
+        (api.gtk_window_set_default_size)(
+            window,
+            width.min(bounds.width - 16),
+            height.min(bounds.height - 56),
+        );
+    }
+}
+
 fn c(s: &str) -> CString {
     CString::new(s.replace('\0', "�")).unwrap()
 }
@@ -218,6 +315,8 @@ pub struct Ui {
     timer: u32,
     rows: RefCell<Vec<(Obj, Obj)>>,
     _typeface: Option<Typeface>,
+    art: Box<CoverArt>,
+    monitor_values: RefCell<Vec<Option<String>>>,
 }
 impl Ui {
     pub fn new() -> Result<Self, String> {
@@ -234,6 +333,7 @@ impl Ui {
             }
             let window = (api.gtk_builder_get_object)(builder, c("window").as_ptr());
             (api.gtk_window_set_title)(window, c("LiveWall").as_ptr());
+            clamp_initial_size(&api, window);
             if typeface.as_ref().is_some_and(Typeface::usable) {
                 (api.gtk_style_context_add_class)(
                     (api.gtk_widget_get_style_context)(window),
@@ -241,13 +341,23 @@ impl Ui {
                 );
             }
             let ui = Self {
+                art: Box::new(CoverArt::new(&api)),
                 api,
                 builder,
                 window,
                 timer: 0,
                 rows: RefCell::default(),
                 _typeface: typeface,
+                monitor_values: RefCell::default(),
             };
+            (ui.api.g_signal_connect_data)(
+                ui.obj("cover"),
+                c("draw").as_ptr(),
+                draw_cover as *const _,
+                (&*ui.art as *const CoverArt).cast_mut().cast(),
+                ptr::null(),
+                0,
+            );
             for (id, action) in [
                 ("file", Action::File),
                 ("folder", Action::Folder),
@@ -333,7 +443,12 @@ impl Ui {
     pub fn cover(&self, image: &str, demo: bool, web: bool) {
         unsafe {
             let page = if demo {
-                (self.api.gtk_image_set_from_file)(self.obj("cover"), c(image).as_ptr());
+                if self.art.pixbuf.get().is_null() {
+                    let pixbuf =
+                        (self.api.gdk_pixbuf_new_from_file)(c(image).as_ptr(), ptr::null_mut());
+                    self.art.pixbuf.set(pixbuf);
+                    (self.api.gtk_widget_queue_draw)(self.obj("cover"));
+                }
                 "demo"
             } else {
                 let icon = if web {
@@ -421,13 +536,6 @@ impl Ui {
             (self.api.gtk_entry_set_text)(self.obj("search"), c("").as_ptr());
         }
     }
-    pub fn monitors(&self, outputs: &[String]) {
-        unsafe {
-            for name in outputs {
-                (self.api.gtk_combo_box_text_append_text)(self.obj("monitor"), c(name).as_ptr());
-            }
-        }
-    }
     pub fn populate_settings(
         &self,
         p: &Preferences,
@@ -451,15 +559,30 @@ impl Ui {
             ] {
                 (self.api.gtk_toggle_button_set_active)(self.obj(id), active.into());
             }
-            let index = p
-                .monitor
-                .as_ref()
-                .and_then(|want| outputs.iter().position(|name| name == want))
-                .map_or(0, |pos| pos as I + 1);
-            (self.api.gtk_combo_box_set_active)(self.obj("monitor"), index);
+            let monitor = self.obj("monitor");
+            (self.api.gtk_combo_box_text_remove_all)(monitor);
+            let mut choices = self.monitor_values.borrow_mut();
+            choices.clear();
+            choices.push(None);
+            (self.api.gtk_combo_box_text_append_text)(monitor, c("All screens").as_ptr());
+            for output in outputs {
+                choices.push(Some(output.clone()));
+                (self.api.gtk_combo_box_text_append_text)(monitor, c(output).as_ptr());
+            }
+            let mut index = choices.iter().position(|output| output == &p.monitor);
+            if index.is_none() {
+                if let Some(name) = p.monitor.as_ref() {
+                    index = Some(choices.len());
+                    choices.push(Some(name.clone()));
+                    let shown: String = name.chars().take(32).collect();
+                    let label = format!("{shown} (disconnected)");
+                    (self.api.gtk_combo_box_text_append_text)(monitor, c(&label).as_ptr());
+                }
+            }
+            (self.api.gtk_combo_box_set_active)(monitor, index.unwrap_or_default() as I);
         }
     }
-    pub fn read_settings(&self, outputs: &[String], video: bool, can_target: bool) -> Preferences {
+    pub fn read_settings(&self, video: bool, can_target: bool) -> Preferences {
         let mut p = Preferences::default();
         unsafe {
             if video {
@@ -476,10 +599,12 @@ impl Ui {
             }
             if can_target {
                 let idx = (self.api.gtk_combo_box_get_active)(self.obj("monitor"));
-                p.monitor = idx
-                    .checked_sub(1)
-                    .and_then(|i| outputs.get(i as usize))
-                    .cloned();
+                p.monitor = self
+                    .monitor_values
+                    .borrow()
+                    .get(idx as usize)
+                    .cloned()
+                    .flatten();
             }
         }
         p
@@ -604,6 +729,10 @@ impl Drop for Ui {
             }
             (self.api.gtk_widget_destroy)(self.window);
             (self.api.g_object_unref)(self.builder);
+            let pixbuf = self.art.pixbuf.get();
+            if !pixbuf.is_null() {
+                (self.api.g_object_unref)(pixbuf);
+            }
         }
     }
 }

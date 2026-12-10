@@ -122,13 +122,13 @@ pub fn inspect_session(session: Session) -> Value {
             } else if !mpvpaper {
                 "Layer-shell is advertised. Install the separate system program mpvpaper for video wallpaper."
             } else {
-                "Layer-shell helper prerequisites detected; this diagnostic-only build does not launch Wayland wallpapers."
+                "Eligible Wayland video backend; desktop stacking and the renderer still determine actual playback."
             };
             json!({"session":"wayland","desktop_hint":desktop,"display":env::var("WAYLAND_DISPLAY").ok(),
                 "connected":result.is_ok(),"layer_shell_version":layer_version,"outputs":outputs,"error":result.as_ref().err(),
                 "mpv":mpv,"mpvpaper":mpvpaper,"webkitgtk":webkit,"gtk_layer_shell":gtk_layer,
-                "preview_video_candidate":result.is_ok()&&mpv,"wallpaper":false,
-                "video_wallpaper_candidate":layer_version.is_some()&&mpvpaper,"experimental_html_candidate":layer_version.is_some()&&gtk_layer,
+                "preview_video":result.is_ok()&&mpv,"wallpaper":layer_version.is_some()&&mpvpaper,
+                "video_wallpaper":layer_version.is_some()&&mpvpaper,"experimental_html_wallpaper":layer_version.is_some()&&gtk_layer,
                 "hint":hint})
         }
     }

@@ -1,4 +1,6 @@
-//! WebKitGTK-backed renderer. Runs as a child of the X11 wallpaper host.
+//! WebKitGTK-backed renderer with X11 embedding and opt-in Wayland placement.
+#[path = "web_wayland.rs"]
+mod wayland;
 use libloading::Library;
 use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, c_int, c_ulong, c_void, CStr, CString, OsStr};
@@ -30,7 +32,7 @@ macro_rules! bindings {
 
         impl Api {
             fn load() -> Result<Self, String> {
-                // GTK, GDK, GIO, Xlib and libsoup are transitive ELF dependencies.
+                // GTK, GDK, GIO and libsoup are transitive ELF dependencies.
                 let library = unsafe { Library::new("libwebkit2gtk-4.1.so.0") }.map_err(|err|
                     format!("the web renderer requires WebKitGTK 4.1 with GTK 3: {err}"))?;
                 Ok(unsafe {
@@ -62,11 +64,6 @@ bindings! {
     fn gtk_main();
     fn gtk_main_quit();
     fn gtk_main_level() -> u32;
-    fn gdk_x11_display_get_xdisplay(Object) -> Object;
-    fn gdk_x11_window_get_xid(Object) -> c_ulong;
-    fn gdk_x11_display_error_trap_push(Object);
-    fn gdk_x11_display_error_trap_pop(Object) -> c_int;
-    fn XReparentWindow(Object, c_ulong, c_ulong, c_int, c_int) -> c_int;
     fn g_signal_connect_data(Object, *const c_char, *const c_void, Object, *const c_void, c_int) -> c_ulong;
     fn g_object_unref(Object);
 
@@ -124,9 +121,6 @@ struct Renderer {
 /// A custom origin exposes only regular files under the directory containing
 /// the entry point. No TCP server, default browser session or file:// access.
 pub fn run(entry: &Path, parent: u64, width: u32, height: u32) -> Result<(), String> {
-    if std::env::var_os("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS").is_some() {
-        return Err("refusing a web run with WebKit sandbox disabling in the environment".into());
-    }
     let parent = c_ulong::try_from(parent)
         .ok()
         .filter(|id| *id != 0)
@@ -135,6 +129,37 @@ pub fn run(entry: &Path, parent: u64, width: u32, height: u32) -> Result<(), Str
     let height = i32::try_from(height).map_err(|_| "invalid wallpaper height")?;
     if width < 1 || height < 1 {
         return Err("invalid wallpaper geometry".into());
+    }
+    run_at(
+        entry,
+        Placement::X11 {
+            parent,
+            width,
+            height,
+        },
+    )
+}
+
+/// Experimental: place a trusted local WebKit view on the compositor's
+/// background layer. The default remains the independent X11 embedding path.
+pub fn run_wayland(entry: &Path, output: Option<&str>) -> Result<(), String> {
+    wayland::check_output(output)?;
+    run_at(entry, Placement::Wayland)
+}
+
+#[derive(Clone, Copy)]
+enum Placement {
+    X11 {
+        parent: c_ulong,
+        width: c_int,
+        height: c_int,
+    },
+    Wayland,
+}
+
+fn run_at(entry: &Path, placement: Placement) -> Result<(), String> {
+    if std::env::var_os("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS").is_some() {
+        return Err("refusing a web run with WebKit sandbox disabling in the environment".into());
     }
     let path = entry
         .canonicalize()
@@ -160,24 +185,29 @@ pub fn run(entry: &Path, parent: u64, width: u32, height: u32) -> Result<(), Str
         ready: Cell::new(false),
     };
     // GTK's API and these callbacks are confined to the child process main thread.
-    unsafe { render(&state, &uri, parent, width, height) }?;
+    unsafe { render(&state, &uri, placement) }?;
     let failure = state.failure.into_inner();
     failure.map_or(Ok(()), Err)
 }
 
-unsafe fn render(
-    state: &Renderer,
-    uri: &CStr,
-    parent: c_ulong,
-    width: c_int,
-    height: c_int,
-) -> Result<(), String> {
+unsafe fn render(state: &Renderer, uri: &CStr, placement: Placement) -> Result<(), String> {
     let api = &state.api;
     let data = (state as *const Renderer).cast_mut().cast();
-    (api.gdk_set_allowed_backends)(c(b"x11\0"));
+    let (backend, display_error) = match placement {
+        Placement::X11 { .. } => (c(b"x11\0"), "GTK could not connect to the X11 display"),
+        Placement::Wayland => (
+            c(b"wayland\0"),
+            "GTK could not connect to the Wayland compositor",
+        ),
+    };
+    (api.gdk_set_allowed_backends)(backend);
     if (api.gtk_init_check)(ptr::null_mut(), ptr::null_mut()) == 0 {
-        return Err("GTK could not connect to the X11 display".into());
+        return Err(display_error.into());
     }
+    let layer = match placement {
+        Placement::Wayland => Some(wayland::LayerShell::load(api)?),
+        Placement::X11 { .. } => None,
+    };
 
     let context = (api.webkit_web_context_new_ephemeral)();
     (api.webkit_web_context_set_sandbox_enabled)(context, 1);
@@ -205,7 +235,9 @@ unsafe fn render(
     (api.webkit_settings_set_allow_modal_dialogs)(settings, 0);
     (api.webkit_web_view_set_is_muted)(view, 1);
     (api.gtk_window_set_decorated)(window, 0);
-    (api.gtk_window_set_default_size)(window, width, height);
+    if let Placement::X11 { width, height, .. } = placement {
+        (api.gtk_window_set_default_size)(window, width, height);
+    }
     (api.gtk_container_add)(window, view);
 
     (api.g_signal_connect_data)(
@@ -257,16 +289,14 @@ unsafe fn render(
         0,
     );
 
-    // Embed before mapping so the window manager never sees a normal toplevel
-    // transiently. Both GDK and Xlib use the same X connection.
-    (api.gtk_widget_realize)(window);
-    let display = (api.gtk_widget_get_display)(window);
-    let xdisplay = (api.gdk_x11_display_get_xdisplay)(display);
-    let xid = (api.gdk_x11_window_get_xid)((api.gtk_widget_get_window)(window));
-    (api.gdk_x11_display_error_trap_push)(display);
-    (api.XReparentWindow)(xdisplay, xid, parent, 0, 0);
-    let xerror = (api.gdk_x11_display_error_trap_pop)(display);
-    if xerror == 0 {
+    let placed = match placement {
+        Placement::X11 { parent, .. } => place_x11(api, window, parent),
+        Placement::Wayland => layer
+            .as_ref()
+            .ok_or_else(|| "Wayland placement was not initialized".to_owned())
+            .and_then(|layer| layer.place(api, window)),
+    };
+    if placed.is_ok() {
         (api.gtk_widget_show_all)(window);
         (api.webkit_web_view_load_uri)(view, uri.as_ptr());
         (api.gtk_main)();
@@ -276,6 +306,37 @@ unsafe fn render(
         (api.gtk_widget_destroy)(window);
     }
     (api.g_object_unref)(context);
+    placed
+}
+
+unsafe fn place_x11(api: &Api, window: Object, parent: c_ulong) -> Result<(), String> {
+    macro_rules! symbol {
+        ($name:ident: fn($($arg:ty),*) $(-> $ret:ty)?) => {
+            let $name = *api._library
+                .get::<unsafe extern "C" fn($($arg),*) $(-> $ret)?>(
+                    concat!(stringify!($name), "\0").as_bytes()
+                )
+                .map_err(|err| format!("X11 WebKitGTK runtime symbol {}: {err}", stringify!($name)))?;
+        };
+    }
+    symbol!(gdk_x11_display_get_xdisplay: fn(Object) -> Object);
+    symbol!(gdk_x11_window_get_xid: fn(Object) -> c_ulong);
+    symbol!(gdk_x11_display_error_trap_push: fn(Object));
+    symbol!(gdk_x11_display_error_trap_pop: fn(Object) -> c_int);
+    let x_reparent_window = *api
+        ._library
+        .get::<unsafe extern "C" fn(Object, c_ulong, c_ulong, c_int, c_int) -> c_int>(
+            b"XReparentWindow\0",
+        )
+        .map_err(|err| format!("X11 WebKitGTK runtime symbol XReparentWindow: {err}"))?;
+    // Embed before mapping so the window manager never sees a normal toplevel.
+    (api.gtk_widget_realize)(window);
+    let display = (api.gtk_widget_get_display)(window);
+    let xdisplay = gdk_x11_display_get_xdisplay(display);
+    let xid = gdk_x11_window_get_xid((api.gtk_widget_get_window)(window));
+    gdk_x11_display_error_trap_push(display);
+    x_reparent_window(xdisplay, xid, parent, 0, 0);
+    let xerror = gdk_x11_display_error_trap_pop(display);
     if xerror == 0 {
         Ok(())
     } else {

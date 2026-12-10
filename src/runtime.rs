@@ -174,7 +174,7 @@ impl Drop for ChildOwner {
     }
 }
 
-fn property(ipc: &Path, key: &str) -> std::io::Result<Value> {
+pub(crate) fn property(ipc: &Path, key: &str) -> std::io::Result<Value> {
     let mut client = UnixStream::connect(ipc)?;
     client.set_read_timeout(Some(Duration::from_millis(160)))?;
     client.set_write_timeout(Some(Duration::from_millis(160)))?;

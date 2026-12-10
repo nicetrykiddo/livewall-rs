@@ -3,6 +3,7 @@ mod media;
 mod runtime;
 mod session;
 mod wayland;
+mod wayland_host;
 #[cfg(feature = "web")]
 mod web;
 #[cfg(feature = "web")]
@@ -12,15 +13,17 @@ mod x11;
 use std::{ffi::OsString, path::PathBuf, process::ExitCode};
 type Result<T> = std::result::Result<T, String>;
 
-const HELP: &str = "Livewall — independent local wallpaper player for Linux X11
+const HELP: &str = "Livewall — independent local wallpaper player for Linux
 
 Usage:
-  livewall play PATH [--display DISPLAY] [--monitor OUTPUT] [--software]
+  livewall play PATH [--backend auto|x11|wayland] [--display DISPLAY] [--monitor OUTPUT]
+                     [--software] [--experimental-web-layer]
                      [--fit cover|contain] [--managed] [--audio] [--once] [--json] [--trust-web]
-  livewall preview PATH [--display DISPLAY] [--software] [--audio] [--once] [--json]
+  livewall preview PATH [--backend auto|x11|wayland] [--display DISPLAY] [--software]
+                        [--audio] [--once] [--json]
   livewall inspect PATH
   livewall scan ITEMS_DIRECTORY
-  livewall monitors [--display DISPLAY]
+  livewall monitors [--backend auto|x11|wayland] [--display DISPLAY]
   livewall doctor [--backend auto|x11|wayland] [--display DISPLAY] [--json]
 
 PATH is a local video, a trusted local HTML entry, or a matching project.json / directory.
@@ -51,6 +54,8 @@ fn playback<I: Iterator<Item = OsString>>(mut args: I, preview: bool) -> Result<
     };
     let mut path = None;
     let mut display = None;
+    let mut backend = session::Choice::Auto;
+    let mut experimental_web_layer = false;
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--") => {
@@ -61,6 +66,10 @@ fn playback<I: Iterator<Item = OsString>>(mut args: I, preview: bool) -> Result<
                 break;
             }
             Some("--display") => display = Some(utf8(args.next(), "--display")?),
+            Some("--backend") => {
+                backend = session::Choice::parse(&utf8(args.next(), "--backend")?)?
+            }
+            Some("--experimental-web-layer") if !preview => experimental_web_layer = true,
             Some("--monitor") if !preview => {
                 options.monitor = Some(utf8(args.next(), "--monitor")?)
             }
@@ -94,24 +103,52 @@ fn playback<I: Iterator<Item = OsString>>(mut args: I, preview: bool) -> Result<
         }
     }
     let m = media::resolve(&path.ok_or("Give a local media path.")?)?;
+    if m.kind == media::Kind::Web && !options.trust_web {
+        return Err(
+            "HTML can run JavaScript. Pass --trust-web only for a local project you trust.".into(),
+        );
+    }
+    let selected = session::choose(backend, display)?;
+    if selected == session::Session::Headless {
+        return Err("No graphical session found. Run LiveWall inside X11 or Wayland.".into());
+    }
     match m.kind {
-        media::Kind::Video => runtime::run(&m, &options, x11::session_display(display)?),
+        media::Kind::Video => {
+            if experimental_web_layer {
+                return Err(
+                    "--experimental-web-layer is only for trusted native Wayland HTML.".into(),
+                );
+            }
+            match selected {
+                session::Session::X11(display) => runtime::run(&m, &options, display),
+                session::Session::Wayland => wayland_host::video(&m, &options),
+                session::Session::Headless => unreachable!(),
+            }
+        }
         media::Kind::Web => {
             if preview {
                 return Err("For a local web wallpaper use play PATH --trust-web.".into());
-            }
-            if !options.trust_web {
-                return Err(
-                    "HTML can run JavaScript. Pass --trust-web only for a local project you trust."
-                        .into(),
-                );
             }
             if options.audio || options.once || options.contain || options.software {
                 return Err("The --audio, --once, --software and --fit contain options apply to video only.".into());
             }
             #[cfg(feature = "web")]
             {
-                web_host::run(&m, &options, x11::session_display(display)?)
+                match selected {
+                    session::Session::X11(display) => {
+                        if experimental_web_layer {
+                            return Err("--experimental-web-layer is Wayland-only.".into());
+                        }
+                        web_host::run(&m, &options, display)
+                    }
+                    session::Session::Wayland => {
+                        if !experimental_web_layer {
+                            return Err("Wayland HTML is experimental; pass --experimental-web-layer in addition to --trust-web.".into());
+                        }
+                        wayland_host::html(&m, &options)
+                    }
+                    session::Session::Headless => unreachable!(),
+                }
             }
             #[cfg(not(feature = "web"))]
             {
@@ -120,6 +157,7 @@ fn playback<I: Iterator<Item = OsString>>(mut args: I, preview: bool) -> Result<
         }
     }
 }
+
 fn cli() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let Some(command) = args.next() else {
@@ -147,6 +185,8 @@ fn cli() -> Result<()> {
         }
         #[cfg(feature = "web")]
         Some("__web") => web_host::internal(args),
+        #[cfg(feature = "web")]
+        Some("__web-wayland") => wayland_host::internal(args),
         Some("doctor") => {
             let mut choice = session::Choice::Auto;
             let mut display = None;
@@ -181,19 +221,36 @@ fn cli() -> Result<()> {
             Ok(())
         }
         Some("monitors") => {
+            let mut backend = session::Choice::Auto;
             let mut display = None;
-            if let Some(opt) = args.next() {
-                if opt != "--display" {
-                    return Err("monitors accepts only --display DISPLAY.".into());
-                }
-                display = Some(utf8(args.next(), "--display")?);
-                if args.next().is_some() {
-                    return Err("Unexpected argument.".into());
+            while let Some(arg) = args.next() {
+                match arg.to_str() {
+                    Some("--backend") => {
+                        backend = session::Choice::parse(&utf8(args.next(), "--backend")?)?
+                    }
+                    Some("--display") => display = Some(utf8(args.next(), "--display")?),
+                    _ => return Err("monitors accepts --backend and --display.".into()),
                 }
             }
-            let name = x11::session_display(display)?;
-            for (output, area) in x11::monitors(&name)? {
-                println!("{output}\t{}", area.json());
+            match session::choose(backend, display)? {
+                session::Session::X11(name) => {
+                    for (output, area) in x11::monitors(&name)? {
+                        println!("{output}\t{}", area.json());
+                    }
+                }
+                session::Session::Wayland => {
+                    for (id, output) in wayland::probe()?.outputs {
+                        println!(
+                            "{}\t{}",
+                            output
+                                .name
+                                .clone()
+                                .unwrap_or_else(|| format!("[unnamed output {id}]")),
+                            output.json()
+                        );
+                    }
+                }
+                session::Session::Headless => return Err("No graphical session found.".into()),
             }
             Ok(())
         }

@@ -98,19 +98,6 @@ pub fn monitors(display: &str) -> Result<BTreeMap<String, Area>> {
     Ok(parse_monitors(&String::from_utf8_lossy(&output.stdout)))
 }
 
-pub fn session_display(explicit: Option<String>) -> Result<String> {
-    let session = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
-    if session.eq_ignore_ascii_case("wayland")
-        || (session.is_empty() && std::env::var_os("WAYLAND_DISPLAY").is_some())
-    {
-        return Err("Native Wayland is unsupported; choose an X11 login session.".into());
-    }
-    explicit
-        .or_else(|| std::env::var("DISPLAY").ok())
-        .filter(|s| !s.is_empty())
-        .ok_or("DISPLAY is unset. Run from an active X11 session.".into())
-}
-
 #[repr(C)]
 #[derive(Default)]
 struct SetAttrs {
